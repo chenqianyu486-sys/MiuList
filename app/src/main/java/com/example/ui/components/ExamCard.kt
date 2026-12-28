@@ -44,6 +44,7 @@ import com.example.ui.theme.cardTint
 import com.example.ui.theme.deepEnoughForWhite
 import com.example.ui.theme.glassSurface
 import java.time.Instant
+import java.util.Locale
 
 // ============================================================================
 // 文案（纯函数，可离线单测）
@@ -67,7 +68,7 @@ internal fun examClockRange(entry: ExamEntry): String {
 internal fun formatMinuteOfDay(minute: Int): String {
     val h = (minute / 60).coerceIn(0, 23)
     val m = (minute % 60).coerceIn(0, 59)
-    return String.format("%02d:%02d", h, m)
+    return String.format(Locale.ROOT, "%02d:%02d", h, m)
 }
 
 /**
