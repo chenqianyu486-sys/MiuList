@@ -3,15 +3,10 @@ package com.example.ui.components
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -72,23 +67,18 @@ fun AppUpdateDialog(
             }
         },
         confirmButton = {
-            Button(
+            GlassPrimaryButton(
+                text = "去发布页",
                 onClick = onOpenReleasePage,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                modifier = Modifier.testTag("app_update_open_release_page_button")
-            ) {
-                Text("去发布页", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
-            }
+                testTag = "app_update_open_release_page_button"
+            )
         },
         dismissButton = {
-            TextButton(
+            GlassQuietButton(
+                text = "稍后",
                 onClick = onDismiss,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.testTag("app_update_later_button")
-            ) {
-                Text("稍后", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+                testTag = "app_update_later_button"
+            )
         }
     )
 }

@@ -20,22 +20,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudSync
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,6 +52,7 @@ import com.example.ui.theme.AlertRedText
 import com.example.ui.theme.ChipSurfaceNeutral
 import com.example.ui.theme.LocalEffectiveFontScale
 import com.example.ui.theme.TextMuted
+import com.example.ui.theme.LimeGreenOnLight
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.ZjuTermOption
 import java.text.SimpleDateFormat
@@ -116,28 +110,11 @@ fun CloudAccountDialog(
         // 弹层里有密码框：挂着期间整个窗口禁止截屏/录屏。
         secure = true,
         title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CloudSync,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "教务账号与同步",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
+            Text(
+                text = "教务账号与同步",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
         },
         text = {
             Column(
@@ -192,17 +169,16 @@ fun CloudAccountDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
-                        .padding(12.dp),
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(OverlaySurfaceLight)
+                        .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = if (boundStudentId != null) Icons.Outlined.CloudDone else Icons.Outlined.CloudDownload,
                             contentDescription = null,
-                            tint = if (boundStudentId != null) MaterialTheme.colorScheme.primary else TextMuted,
+                            tint = if (boundStudentId != null) LimeGreenOnLight else TextMuted,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
@@ -247,106 +223,88 @@ fun CloudAccountDialog(
 
                 if (!isEditing && boundStudentId != null) {
                     // 已绑定展示操作
-                    Button(
-                        onClick = onQuickSync,
+                    GlassPrimaryButton(
+                        text = if (isSyncing) "同步中…" else "立即从教务网更新",
+                        leadingIcon = Icons.Outlined.CloudSync,
                         enabled = !isSyncing,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth().testTag("quick_cloud_sync_button")
-                    ) {
-                        Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isSyncing) "同步中…" else "立即从教务网更新",
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                        onClick = onQuickSync,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "quick_cloud_sync_button"
+                    )
 
-                    // 两个次要动作：大字号时竖排。
-                    //
-                    // 横排时两者各拿一半宽（weight 1f），系统字号 2.0 下
-                    // 「修改账号/学期」在半个面板里放不下，会在按钮内部折成两行；
-                    // 竖排让每个按钮独占整行，文字保持一行。
                     val stackSecondaryActions = LocalEffectiveFontScale > 1.3f
-                    val editAccountLabel: @Composable () -> Unit = {
-                        Text("修改账号/学期", fontSize = 12.sp)
-                    }
-                    val clearAccountLabel: @Composable () -> Unit = {
-                        Text("清除已存凭据", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-                    }
                     if (stackSecondaryActions) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedButton(
+                            GlassTonalButton(
+                                text = "修改账号/学期",
+                                enabled = !isSyncing,
                                 onClick = { isEditing = true },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            GlassTonalButton(
+                                text = "清除已存凭据",
+                                destructive = true,
                                 enabled = !isSyncing,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp)
-                            ) { editAccountLabel() }
-                            OutlinedButton(
                                 onClick = onClearAccount,
-                                enabled = !isSyncing,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp)
-                            ) { clearAccountLabel() }
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     } else {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedButton(
+                            GlassTonalButton(
+                                text = "修改账号/学期",
+                                enabled = !isSyncing,
                                 onClick = { isEditing = true },
+                                modifier = Modifier.weight(1f)
+                            )
+                            GlassTonalButton(
+                                text = "清除已存凭据",
+                                destructive = true,
                                 enabled = !isSyncing,
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp)
-                            ) { editAccountLabel() }
-
-                            OutlinedButton(
                                 onClick = onClearAccount,
-                                enabled = !isSyncing,
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp)
-                            ) { clearAccountLabel() }
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 } else {
                     // 输入表单
-                    OutlinedTextField(
+                    GlassTextField(
                         value = studentIdInput,
                         onValueChange = { studentIdInput = it },
-                        label = { Text("学号", fontSize = 12.sp) },
+                        label = "学号",
+                        placeholder = "输入学号",
                         singleLine = true,
                         enabled = !isSyncing,
-                        // 学号是纯数字：关掉自动更正与首字母大写，
-                        // 否则输入法可能把相似字符悄悄替换而用户看不出来。
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Number,
                             autoCorrectEnabled = false,
                             capitalization = KeyboardCapitalization.None
                         ),
-                        modifier = Modifier.fillMaxWidth().testTag("cloud_student_id_input"),
-                        shape = RoundedCornerShape(12.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "cloud_student_id_input"
                     )
 
-                    OutlinedTextField(
+                    GlassTextField(
                         value = passwordInput,
                         onValueChange = { passwordInput = it },
-                        label = { Text("密码", fontSize = 12.sp) },
+                        label = "密码",
+                        placeholder = "输入密码",
                         singleLine = true,
                         enabled = !isSyncing,
                         visualTransformation = PasswordVisualTransformation(),
-                        // 密码不参与自动更正：不纠错就不会把密码存进输入法的学习词库。
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Password,
                             autoCorrectEnabled = false,
                             capitalization = KeyboardCapitalization.None
                         ),
-                        modifier = Modifier.fillMaxWidth().testTag("cloud_password_input"),
-                        shape = RoundedCornerShape(12.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "cloud_password_input"
                     )
 
                     Text(
@@ -360,24 +318,11 @@ fun CloudAccountDialog(
                     ) {
                         items(zjuTermOptions) { option ->
                             val isSelected = option == selectedOption
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (isSelected) MaterialTheme.colorScheme.primary
-                                        else ChipSurfaceNeutral
-                                    )
-                                    .clickable { selectedTermKey = option.key }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = option.label,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            GlassChoiceChip(
+                                label = option.label,
+                                selected = isSelected,
+                                onClick = { selectedTermKey = option.key }
+                            )
                         }
                     }
 
@@ -400,8 +345,6 @@ fun CloudAccountDialog(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                // 原来写「不泄露到代码库」：代码库是开发者的事，
-                                // 用户要听的是「这台手机上会不会留明文」。
                                 text = "加密保存在这台手机上，不会同步到其他设备",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextMuted
@@ -409,42 +352,36 @@ fun CloudAccountDialog(
                         }
                     }
 
-                    Button(
+                    GlassPrimaryButton(
+                        text = if (isSyncing) "正在更新…" else "从教务网更新课表",
+                        leadingIcon = Icons.Outlined.CloudDownload,
+                        enabled = !isSyncing && selectedOption != null &&
+                            studentIdInput.isNotBlank() && passwordInput.isNotBlank(),
                         onClick = {
                             selectedOption?.let {
                                 onSyncWithCredentials(studentIdInput, passwordInput, it, rememberCredentials)
                             }
                         },
-                        enabled = !isSyncing && selectedOption != null &&
-                            studentIdInput.isNotBlank() && passwordInput.isNotBlank(),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth().testTag("cloud_fetch_and_cache_button")
-                    ) {
-                        Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isSyncing) "正在更新…" else "从教务网更新课表",
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "cloud_fetch_and_cache_button"
+                    )
 
                     if (boundStudentId != null) {
-                        TextButton(
+                        GlassQuietButton(
+                            text = "返回绑定状态",
+                            color = LimeGreenOnLight,
                             onClick = { isEditing = false },
                             modifier = Modifier.align(Alignment.CenterHorizontally)
-                        ) {
-                            Text("返回绑定状态")
-                        }
+                        )
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("关闭")
-            }
+            GlassQuietButton(
+                text = "关闭",
+                onClick = onDismiss
+            )
         }
     )
 }

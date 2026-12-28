@@ -20,13 +20,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,12 +32,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.CourseWithSlots
 import com.example.data.model.COURSE_CATEGORIES
+import com.example.ui.theme.LimeGreenOnLight
 import com.example.ui.theme.TextSecondary
 
 /**
@@ -128,28 +126,11 @@ fun CourseCategoryDialog(
     GlassOverlayHost(
         onDismissRequest = onDismiss,
         title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Assignment,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "课程分类",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
+            Text(
+                text = "课程分类",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -191,7 +172,7 @@ fun CourseCategoryDialog(
                         Text(
                             text = "给「${course.course.name}」选类别",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary
+                            color = LimeGreenOnLight
                         )
                         Spacer(modifier = Modifier.height(8.dp))
 
@@ -215,14 +196,10 @@ fun CourseCategoryDialog(
             }
         },
         confirmButton = {
-            Button(
-                // 改动是逐条落库的，这个按钮不「保存」任何东西 —— 它只是「分完了，收摊」。
-                onClick = onDismiss,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-            ) {
-                Text("完成", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
-            }
+            GlassPrimaryButton(
+                text = "完成",
+                onClick = onDismiss
+            )
         }
     )
 }
@@ -273,18 +250,12 @@ private fun CourseCategoryTab(
             .clip(RoundedCornerShape(12.dp))
             .background(
                 if (selected) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surface
-            )
-            .border(
-                1.dp,
-                if (selected) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                RoundedCornerShape(12.dp)
+                else OverlaySurfaceLight
             )
             // selectable 而不是 clickable：它带「选中」语义，
             // 读屏软件能念出「已选中」——这一行现在就是一组单选按钮。
             .selectable(selected = selected, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 10.dp, vertical = 9.dp)
             .testTag("course_category_tab_${course.course.id}")
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -335,13 +306,7 @@ private fun CategoryOptionRow(
             .clip(RoundedCornerShape(12.dp))
             .background(
                 if (selected) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surface
-            )
-            .border(
-                1.dp,
-                if (selected) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                RoundedCornerShape(12.dp)
+                else OverlaySurfaceLight
             )
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -354,13 +319,18 @@ private fun CategoryOptionRow(
                 .clip(CircleShape)
                 .background(
                     if (selected) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.surface
+                    else Color.Transparent
                 )
-                .border(
-                    1.5.dp,
-                    if (selected) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.outline,
-                    CircleShape
+                .then(
+                    if (selected) {
+                        Modifier
+                    } else {
+                        Modifier.border(
+                            1.5.dp,
+                            MaterialTheme.colorScheme.outline,
+                            CircleShape
+                        )
+                    }
                 ),
             contentAlignment = Alignment.Center
         ) {
@@ -404,12 +374,10 @@ private fun CategoryEmptyState(onAddCourse: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(14.dp))
-        OutlinedButton(
+        GlassTonalButton(
+            text = "去添加课程",
             onClick = onAddCourse,
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.testTag("course_category_empty_add")
-        ) {
-            Text("去添加课程", color = MaterialTheme.colorScheme.onSurface)
-        }
+            testTag = "course_category_empty_add"
+        )
     }
 }

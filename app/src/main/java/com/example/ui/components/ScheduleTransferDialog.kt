@@ -15,16 +15,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Upload
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -38,6 +32,7 @@ import com.example.data.transfer.ImportPreview
 import com.example.data.transfer.ImportReport
 import com.example.data.transfer.ImportStrategy
 import com.example.data.validate.ImportIssue
+import com.example.ui.theme.LimeGreenOnLight
 import com.example.ui.theme.TextSecondary
 
 /**
@@ -86,7 +81,7 @@ fun ScheduleTransferDialog(
         title = {
             Text(
                 text = "数据导入 / 导出",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface
             )
         },
@@ -119,30 +114,24 @@ fun ScheduleTransferDialog(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { createDoc.launch("miulist-backup.json") },
+                    GlassTonalButton(
+                        text = "导出",
+                        leadingIcon = Icons.Outlined.Download,
                         enabled = !isBusy,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.width(16.dp).height(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("导出", fontSize = 12.sp)
-                    }
-                    OutlinedButton(
+                        onClick = { createDoc.launch("miulist-backup.json") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    GlassTonalButton(
+                        text = "导入",
+                        leadingIcon = Icons.Outlined.Upload,
+                        enabled = !isBusy,
                         onClick = {
                             openDoc.launch(
                                 arrayOf("application/json", "text/plain", "application/octet-stream", "*/*")
                             )
                         },
-                        enabled = !isBusy,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Outlined.Upload, contentDescription = null, modifier = Modifier.width(16.dp).height(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("导入", fontSize = 12.sp)
-                    }
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
                 Text(
@@ -157,14 +146,11 @@ fun ScheduleTransferDialog(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ImportStrategy.entries.forEach { s ->
-                        FilterChip(
+                        GlassChoiceChip(
+                            label = s.label,
                             selected = strategy == s,
-                            onClick = { onStrategyChange(s) },
                             enabled = !isBusy && preview == null,
-                            label = { Text(s.label, fontSize = 11.sp) },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = micaChipColors(),
-                            border = micaChipBorder(strategy == s)
+                            onClick = { onStrategyChange(s) }
                         )
                     }
                 }
@@ -198,7 +184,7 @@ fun ScheduleTransferDialog(
                             text = "导入完成",
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = LimeGreenOnLight
                             )
                         )
                         Text(
@@ -248,35 +234,34 @@ fun ScheduleTransferDialog(
         confirmButton = {
             when {
                 report != null -> {
-                    Button(
-                        onClick = onDismissReport,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                    ) { Text("完成", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold) }
+                    GlassPrimaryButton(
+                        text = "完成",
+                        onClick = onDismissReport
+                    )
                 }
 
                 preview != null -> {
-                    Button(
-                        onClick = onCommit,
+                    GlassPrimaryButton(
+                        text = "确认导入",
                         enabled = !isBusy,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                    ) { Text("确认导入", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold) }
+                        onClick = onCommit
+                    )
                 }
 
                 else -> {
-                    // 空闲态只有这一个落点。原先这里和 dismissButton 一起渲染出
-                    // 「取消 · 关闭」两个同样的文字按钮，按哪个都只是关掉弹层 ——
-                    // 同一个动作画两遍，用户还得先猜两者有什么区别。
-                    TextButton(onClick = onDismiss) { Text("关闭") }
+                    GlassQuietButton(
+                        text = "关闭",
+                        onClick = onDismiss
+                    )
                 }
             }
         },
         dismissButton = {
-            // 「取消」只在预览态有意义：退回空闲态、不落库。
-            // 报告态没有可退的地方（已经导完了），只留「完成」。
             if (preview != null && report == null) {
-                TextButton(onClick = onDismissReport) { Text("取消") }
+                GlassQuietButton(
+                    text = "取消",
+                    onClick = onDismissReport
+                )
             }
         }
     )

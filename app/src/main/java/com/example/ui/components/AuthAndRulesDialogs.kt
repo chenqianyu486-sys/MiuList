@@ -17,16 +17,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +35,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CategoryRule
+import com.example.ui.theme.LimeGreenOnLight
+import com.example.ui.theme.LimeGreenOnPrimary
+import com.example.ui.theme.LimeGreenPrimary
+import com.example.ui.theme.LimeGreenTileFaint
 import com.example.ui.theme.measureTextSize
 
 @Composable
@@ -58,28 +55,11 @@ fun WeekPickerDialog(
     GlassOverlayHost(
         onDismissRequest = onDismiss,
         title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CalendarMonth,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "切换周次",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
+            Text(
+                text = "切换周次",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
         },
         text = {
             // 周次格子每行几列，由**实际可用宽度**决定，不写死 4 列。
@@ -122,20 +102,14 @@ fun WeekPickerDialog(
                                 val isSelected = selectedWeek == w
                                 val isCurrent = w == currentWeek
 
-                                // 本周附淡绿色（primaryContainer 为主题极淡抹茶绿）
                                 val backgroundColor = when {
-                                    isCurrent -> MaterialTheme.colorScheme.primaryContainer
-                                    isSelected -> MaterialTheme.colorScheme.surfaceVariant
-                                    else -> MaterialTheme.colorScheme.surface
-                                }
-                                val borderColor = when {
-                                    isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-                                    isCurrent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                                    else -> MaterialTheme.colorScheme.outline
+                                    isCurrent -> LimeGreenPrimary
+                                    isSelected -> MaterialTheme.colorScheme.primaryContainer
+                                    else -> OverlaySurfaceLight
                                 }
                                 val textColor = when {
-                                    isCurrent -> MaterialTheme.colorScheme.onPrimaryContainer
-                                    isSelected -> MaterialTheme.colorScheme.onSurface
+                                    isCurrent -> LimeGreenOnPrimary
+                                    isSelected -> LimeGreenOnLight
                                     else -> MaterialTheme.colorScheme.onSurface
                                 }
                                 val textWeight = if (isSelected || isCurrent) FontWeight.Bold else FontWeight.Medium
@@ -143,18 +117,13 @@ fun WeekPickerDialog(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .background(backgroundColor)
-                                        .border(
-                                            if (isSelected) 1.5.dp else 1.dp,
-                                            borderColor,
-                                            RoundedCornerShape(8.dp)
-                                        )
                                         .clickable {
                                             onSelectWeek(w)
                                             onDismiss()
                                         }
-                                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                                        .padding(horizontal = 4.dp, vertical = 9.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
@@ -176,13 +145,10 @@ fun WeekPickerDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(10.dp),
-                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-            ) {
-                Text("关闭", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
-            }
+            GlassPrimaryButton(
+                text = "关闭",
+                onClick = onDismiss
+            )
         }
     )
 }
@@ -243,28 +209,11 @@ fun CategoryRulesDialog(
     GlassOverlayHost(
         onDismissRequest = onDismiss,
         title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "课程联动规则",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
+            Text(
+                text = "课程联动规则",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
         },
         text = {
             Column(
@@ -289,21 +238,15 @@ fun CategoryRulesDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surface)
-                            .border(
-                                1.dp,
-                                if (dirty) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.outline,
-                                RoundedCornerShape(12.dp)
-                            )
-                            .padding(12.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (dirty) LimeGreenTileFaint else OverlaySurfaceLight)
+                            .padding(14.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = rule.category,
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary
+                                color = LimeGreenOnLight
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             // 波及范围写在类别名旁边：这是「批量设置」，改的不是这一行，
@@ -340,37 +283,22 @@ fun CategoryRulesDialog(
             }
         },
         dismissButton = {
-            TextButton(
+            GlassQuietButton(
+                text = "取消",
                 onClick = onDismiss,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.testTag("category_rules_cancel")
-            ) {
-                Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+                testTag = "category_rules_cancel"
+            )
         },
         confirmButton = {
-            Button(
-                // 不按「这次有没有改动」设门：这一层是批量设置，「应用」=
-                // 把当前规则重新盖到所有类别的课程上，**没改动时它同样有事可做**
-                // （改过类别、单独调过开关、刚导入新课之后都要靠它推平）。
+            GlassPrimaryButton(
+                text = if (affectedCourses > 0) "应用到 $affectedCourses 门课程" else "应用",
                 enabled = staged.isNotEmpty(),
                 onClick = {
-                    // 提交**全部类别**，不是只提交改动过的那几张卡。
                     onApply(staged)
                     onDismiss()
                 },
-                modifier = Modifier.testTag("category_rules_apply"),
-                shape = RoundedCornerShape(10.dp),
-                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary
-                )
-            ) {
-                Text(
-                    text = if (affectedCourses > 0) "应用到 $affectedCourses 门课程" else "应用",
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimary
-                )
-            }
+                testTag = "category_rules_apply"
+            )
         }
     )
 }

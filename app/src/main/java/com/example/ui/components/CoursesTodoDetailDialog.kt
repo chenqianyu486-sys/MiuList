@@ -181,7 +181,7 @@ fun CoursesTodoDetailDialog(
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
+                            color = LimeGreenOnLight
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(

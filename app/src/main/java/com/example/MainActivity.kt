@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,6 +34,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -56,17 +61,23 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -136,9 +147,15 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TopBarActionSize
 import com.example.ui.theme.TopBarHeight
 import com.example.ui.theme.controlSurface
+import com.example.ui.theme.expandedTouchTarget
 import com.example.ui.theme.rememberCardRevealProgress
 import com.example.ui.theme.pageChangeSpec
 import com.example.ui.theme.scaledWithText
+import com.example.ui.theme.LocalParentPagerContext
+import com.example.ui.theme.MiuPageSnapSpring
+import com.example.ui.theme.ParentPagerContext
+import com.example.ui.theme.rememberMiuHaptics
+import com.example.ui.theme.rememberMiuPagerFlingBehavior
 import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.viewmodel.MainViewModelFactory
 import com.example.ui.viewmodel.NavigationTab
@@ -147,6 +164,10 @@ import com.example.ui.viewmodel.WebSyncViewModel
 import com.example.ui.viewmodel.WebSyncViewModelFactory
 import com.example.notification.NotificationNavigation
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 
@@ -182,16 +203,33 @@ class MainActivity : ComponentActivity() {
             viewModel.onNotificationPermissionResult(granted)
         }
 
+    private var pendingShortcutSearch = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
+        )
         // 处理通知带来的跳转。处理完会把 action 清掉，所以同进程内的
         // 配置变化重建不会再来一遍；进程被杀后由系统重新交付的那一次，
         // 仍然应该落到通知目标，而不是只恢复到最后停留的页面。
         handleNotificationIntent(intent)
+        handleShortcutIntent(intent)
         setContent {
             MyApplicationTheme {
-                MainApp(viewModel = viewModel, webSyncViewModel = webSyncViewModel)
+                MainApp(
+                    viewModel = viewModel,
+                    webSyncViewModel = webSyncViewModel,
+                    openSearchRequest = pendingShortcutSearch.value,
+                    onConsumeOpenSearchRequest = { pendingShortcutSearch.value = false }
+                )
             }
         }
         maybeRequestNotificationPermission()
@@ -208,6 +246,25 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleNotificationIntent(intent)
+        handleShortcutIntent(intent)
+    }
+
+    private fun handleShortcutIntent(intent: Intent?) {
+        if (intent?.action != SHORTCUT_ACTION) return
+        when (intent.getStringExtra(EXTRA_SHORTCUT)) {
+            "new_task" -> viewModel.openTaskEditor()
+            "schedule" -> viewModel.setNavigationTab(NavigationTab.SCHEDULE)
+            "search" -> {
+                viewModel.setNavigationTab(NavigationTab.CHECKLIST)
+                pendingShortcutSearch.value = true
+            }
+        }
+        intent.action = null
+    }
+
+    companion object {
+        private const val SHORTCUT_ACTION = "com.example.action.SHORTCUT"
+        private const val EXTRA_SHORTCUT = "extra_shortcut"
     }
 
     private fun handleNotificationIntent(intent: Intent?) {
@@ -444,6 +501,7 @@ private fun SearchFieldStrip(
         Box(
             modifier = Modifier
                 .size(TopBarActionSize.scaledWithText())
+                .expandedTouchTarget(40.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .clickable {
                     keyboard?.hide()
@@ -524,6 +582,7 @@ private fun SearchFieldStrip(
                         Box(
                             modifier = Modifier
                                 .size(26.dp)
+                                .expandedTouchTarget(36.dp)
                                 .clip(RoundedCornerShape(percent = 50))
                                 .clickable { onQueryChange("") }
                                 .testTag("checklist_search_clear_button"),
@@ -568,6 +627,7 @@ private fun TopBarAction(
     Box(
         modifier = Modifier
             .size(TopBarActionSize.scaledWithText())
+            .expandedTouchTarget(40.dp)
             .controlSurface(
                 shape = RoundedCornerShape(10.dp),
                 color = containerColor,
@@ -592,17 +652,31 @@ private fun TopBarAction(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainApp(viewModel: MainViewModel, webSyncViewModel: WebSyncViewModel? = null) {
+fun MainApp(
+    viewModel: MainViewModel,
+    webSyncViewModel: WebSyncViewModel? = null,
+    openSearchRequest: Boolean = false,
+    onConsumeOpenSearchRequest: () -> Unit = {}
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     // 打开外部链接用（去发布页下新版）。App 本身不装自己，
     // APK 的覆盖安装必须走系统安装器。
     val uriHandler = LocalUriHandler.current
 
-    LaunchedEffect(state.userMessage) {
+    LaunchedEffect(state.userMessage, state.userMessageUndo) {
         state.userMessage?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
-            viewModel.clearUserMessage()
+            val undo = state.userMessageUndo
+            val result = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = undo?.label,
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed && undo != null) {
+                viewModel.performUndo()
+            } else {
+                viewModel.clearUserMessage()
+            }
         }
     }
 
@@ -633,8 +707,116 @@ fun MainApp(viewModel: MainViewModel, webSyncViewModel: WebSyncViewModel? = null
     // 而这一行的生命周期正好和 Scaffold 的 topBar 一致。
     var searchVisible by remember { mutableStateOf(false) }
 
+    LaunchedEffect(openSearchRequest) {
+        if (openSearchRequest) {
+            searchVisible = true
+            onConsumeOpenSearchRequest()
+        }
+    }
+
     // 顶栏抽屉的开关。和搜索态一样是纯界面开关，不进 ViewModel。
     var moreDrawerVisible by remember { mutableStateOf(false) }
+
+    // 记住进入设置页之前的主 Tab，按返回键时回到那里。
+    var lastMainTab by remember { mutableStateOf(NavigationTab.DASHBOARD) }
+    LaunchedEffect(state.currentTab) {
+        if (state.currentTab != NavigationTab.SETTINGS) {
+            lastMainTab = state.currentTab
+        }
+    }
+
+    // 注册在抽屉与各 overlay 弹层之前：后注册的 BackHandler 优先级更高，
+    // 所以弹层/抽屉打开时仍由它们先响应返回键。
+    BackHandler(enabled = searchVisible) {
+        searchVisible = false
+        viewModel.setSearchQuery("")
+    }
+    BackHandler(
+        enabled = !searchVisible && !moreDrawerVisible && state.currentTab == NavigationTab.SETTINGS
+    ) {
+        viewModel.setNavigationTab(lastMainTab)
+    }
+
+    // 再点一次浮岛上**当前**那一项 = 回顶部。拆成三个独立计数器，
+    // 避免 Pager 预组合相邻页时一并把隔壁页也滚回顶部。
+    var dashboardScrollToTop by remember { mutableIntStateOf(0) }
+    var scheduleScrollToTop by remember { mutableIntStateOf(0) }
+    var checklistScrollToTop by remember { mutableIntStateOf(0) }
+
+    // 滚动位置与清单折叠态提升到 MainApp：切去设置页再回来仍停在原处。
+    val dashboardListState = rememberLazyListState()
+    val checklistListState = rememberLazyListState()
+    val scheduleTimelineListState = rememberLazyListState()
+    val scheduleWeekScrollOffset = remember { mutableIntStateOf(0) }
+    var checklistCollapsedGroups by remember { mutableStateOf(emptySet<String>()) }
+
+    // 左右滑翻页 = 真 1:1 跟手 HorizontalPager：顺序与浮岛从左到右一致。
+    // 「设置」不在浮岛里，没有左右邻居，由外层 AnimatedContent 淡入淡出。
+    val swipeTabs = remember {
+        listOf(NavigationTab.DASHBOARD, NavigationTab.SCHEDULE, NavigationTab.CHECKLIST)
+    }
+    val initialPagerPage = remember { swipeTabs.indexOf(lastMainTab).coerceIn(0, swipeTabs.lastIndex) }
+    val mainPagerState = rememberPagerState(
+        initialPage = initialPagerPage,
+        pageCount = { swipeTabs.size }
+    )
+    val mainPagerFling = rememberMiuPagerFlingBehavior(mainPagerState)
+    val pagerScope = rememberCoroutineScope()
+    val haptics = rememberMiuHaptics()
+    val currentTabState by rememberUpdatedState(state.currentTab)
+
+    var programmaticTabScroll by remember { mutableStateOf(false) }
+    var previousTab by remember { mutableStateOf(state.currentTab) }
+    var hasSyncedInitialTab by remember { mutableStateOf(false) }
+
+    // 状态 → Pager：点浮岛 / 通知 / 快捷方式切页时驱动 Pager 平滑滚动。
+    LaunchedEffect(state.currentTab, state.isLoading) {
+        if (state.isLoading) return@LaunchedEffect
+        val fromSettings = previousTab == NavigationTab.SETTINGS
+        previousTab = state.currentTab
+        val targetIdx = swipeTabs.indexOf(state.currentTab)
+        if (targetIdx < 0) return@LaunchedEffect
+        val needsSnap = !hasSyncedInitialTab || fromSettings
+        hasSyncedInitialTab = true
+        if (needsSnap) {
+            if (mainPagerState.currentPage != targetIdx || mainPagerState.currentPageOffsetFraction != 0f) {
+                mainPagerState.scrollToPage(targetIdx)
+            }
+            return@LaunchedEffect
+        }
+        if (mainPagerState.currentPage != targetIdx || mainPagerState.currentPageOffsetFraction != 0f) {
+            programmaticTabScroll = true
+            try {
+                mainPagerState.animateScrollToPage(targetIdx, animationSpec = MiuPageSnapSpring)
+            } finally {
+                programmaticTabScroll = false
+            }
+        }
+    }
+
+    // 用户手势跨过切页中线瞬间给一次轻触反馈。
+    LaunchedEffect(mainPagerState) {
+        snapshotFlow { mainPagerState.currentPage }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect {
+                if (!programmaticTabScroll && currentTabState != NavigationTab.SETTINGS) {
+                    haptics.tick()
+                }
+            }
+    }
+
+    // 用户手势停稳后才回写 ViewModel，防止拖动中途反复清搜索框或形成双向回环。
+    LaunchedEffect(mainPagerState) {
+        snapshotFlow { mainPagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                val active = currentTabState
+                if (active != NavigationTab.SETTINGS && page in swipeTabs.indices && active != swipeTabs[page]) {
+                    viewModel.setNavigationTab(swipeTabs[page])
+                }
+            }
+    }
 
     // 「网页同步」弹层的开关。配对请求从 HTTP 进来、进入待确认列表时也要把它顶开 ——
     // 用户可能正在别的页面，必须**立刻看到**「有一台设备请求连接」。
@@ -729,7 +911,10 @@ fun MainApp(viewModel: MainViewModel, webSyncViewModel: WebSyncViewModel? = null
                     }
                     searchVisible = true
                 },
-                    onCloseSearch = { searchVisible = false }
+                    onCloseSearch = {
+                        searchVisible = false
+                        viewModel.setSearchQuery("")
+                    }
                 )
             }
         }
@@ -768,7 +953,7 @@ fun MainApp(viewModel: MainViewModel, webSyncViewModel: WebSyncViewModel? = null
                 val hasEverRendered = remember { mutableStateOf(false) }
 
                 AnimatedContent(
-                    targetState = state.currentTab,
+                    targetState = state.currentTab == NavigationTab.SETTINGS,
                     transitionSpec = { pageChangeSpec() },
                     modifier = Modifier
                         // 宽度上限在**外层**、fillMaxSize 在内层：
@@ -779,88 +964,122 @@ fun MainApp(viewModel: MainViewModel, webSyncViewModel: WebSyncViewModel? = null
                         .fillMaxSize()
                         .clipToBounds(),
                     label = "tab_screen_transition"
-                ) { targetTab ->
-                    // 第三段：骨架放大到位之后，卡片才由虚及实地依次亮起来。
-                    // 整条时间轴（含为什么必须线性）写在 Mica.kt 的
-                    // `rememberCardRevealProgress` 上，课表页内切视图用的是同一个。
-                    val cardRevealState = rememberCardRevealProgress(
-                        // 冷启动豁免：那一次没有「旧界面」，卡片直接满显示。
-                        // 标志活在这里（AnimatedContent 之外）：放进内容块的话
-                        // 每次切页都会被当成首帧，于是永远没有入场动画。
-                        firstMountSeed = if (hasEverRendered.value) 0f else 1f
-                    )
-                    LaunchedEffect(Unit) { hasEverRendered.value = true }
+                ) { inSettings ->
+                    if (inSettings) {
+                        val cardRevealState = rememberCardRevealProgress(
+                            firstMountSeed = if (hasEverRendered.value) 0f else 1f
+                        )
+                        LaunchedEffect(Unit) { hasEverRendered.value = true }
+                        CompositionLocalProvider(LocalCardRevealProgress provides cardRevealState) {
+                            SettingsScreen(
+                                onOpenTransferDialog = { viewModel.openTransferDialog() },
+                                onOpenCategoryManageDialog = { viewModel.openTaskCategoryManageDialog() },
+                                onOpenWallpaperDialog = { viewModel.openWallpaperDialog() },
+                                onOpenOnboardingGuide = { viewModel.openOnboardingGuide() },
+                                onOpenNotificationDialog = { viewModel.openNotificationSettingsDialog() },
+                                // 「完成待办前要不要确认」：改完立刻生效，
+                                // 不用重启也不用等下一次进设置页。
+                                taskCompleteConfirmEnabled = state.isTaskCompleteConfirmEnabled,
+                                onTaskCompleteConfirmChange = { viewModel.setTaskCompleteConfirmEnabled(it) },
+                                // AQI 两套数都在 weather.json 里，拨开关只换显示，不重新联网。
+                                aqiStandard = state.aqiStandard,
+                                onAqiStandardChange = { viewModel.setAqiStandard(it) },
+                                // 「检查更新」：只有手动点才会联网。
+                                appVersion = BuildConfig.VERSION_NAME,
+                                isCheckingAppUpdate = state.isCheckingAppUpdate,
+                                onCheckAppUpdate = { viewModel.checkAppUpdate() },
+                                onShowMessage = { viewModel.showMessage(it) }
+                            )
+                        }
+                    } else {
+                        // 滑动直接交付完整内容，避免卡片延迟显形。
+                        val steadyReveal = remember { mutableStateOf(1f) }
+                        val parentPagerCtx = remember(mainPagerState, mainPagerFling) {
+                            ParentPagerContext(
+                                pagerState = mainPagerState,
+                                anchorPage = swipeTabs.indexOf(NavigationTab.SCHEDULE),
+                                flingBehavior = mainPagerFling
+                            )
+                        }
+                        LaunchedEffect(Unit) { hasEverRendered.value = true }
 
-                    CompositionLocalProvider(
-                        LocalCardRevealProgress provides cardRevealState
-                    ) {
-                        when (targetTab) {
-                            NavigationTab.DASHBOARD -> {
-                                DashboardScreen(
-                                    state = state,
-                                    onToggleTaskComplete = { viewModel.toggleTaskComplete(it) },
-                                    onConsumeCompletions = { viewModel.consumeCompletions(it) },
-                                    onToggleTaskStar = { viewModel.toggleTaskStar(it) },
-                                    onInspectTask = { viewModel.inspectTask(it) },
-                                    onInspectCourse = { viewModel.inspectCourse(it) },
-                                    onOpenWeekPicker = { viewModel.openWeekPicker() },
-                                    onRefreshCoursesTodo = { viewModel.refreshCoursesTodos(silent = false) },
-                                    onOpenQuickLoginDialog = { viewModel.setQuickZjuLoginDialogOpen(true) },
-                                    onOpenCoursesTodoDetail = { viewModel.inspectCoursesTodo(it) },
-                                    onEditExam = { viewModel.openExamEditor(it) },
-                                    // 从「上课提醒」通知进来时滚到今日课程那一段。
-                                    focusTodayCoursesRequest = state.dashboardFocusRequest
-                                )
-                            }
+                        CompositionLocalProvider(
+                            LocalCardRevealProgress provides steadyReveal,
+                            LocalParentPagerContext provides parentPagerCtx,
+                        ) {
+                            HorizontalPager(
+                                state = mainPagerState,
+                                beyondViewportPageCount = 1,
+                                pageSpacing = 12.dp,
+                                flingBehavior = mainPagerFling,
+                                userScrollEnabled = !moreDrawerVisible,
+                                key = { swipeTabs[it].name },
+                                modifier = Modifier.fillMaxSize()
+                            ) { page ->
+                                when (swipeTabs[page]) {
+                                    NavigationTab.DASHBOARD -> {
+                                        DashboardScreen(
+                                            state = state,
+                                            onToggleTaskComplete = { viewModel.toggleTaskComplete(it) },
+                                            onConsumeCompletions = { viewModel.consumeCompletions(it) },
+                                            onToggleTaskStar = { viewModel.toggleTaskStar(it) },
+                                            onInspectTask = { viewModel.inspectTask(it) },
+                                            onInspectCourse = { viewModel.inspectCourse(it) },
+                                            onOpenWeekPicker = { viewModel.openWeekPicker() },
+                                            onRefreshCoursesTodo = { viewModel.refreshCoursesTodos(silent = false) },
+                                            onOpenQuickLoginDialog = { viewModel.setQuickZjuLoginDialogOpen(true) },
+                                            onOpenCoursesTodoDetail = { viewModel.inspectCoursesTodo(it) },
+                                            onEditExam = { viewModel.openExamEditor(it) },
+                                            // 从「上课提醒」通知进来时滚到今日课程那一段。
+                                            focusTodayCoursesRequest = state.dashboardFocusRequest,
+                                            scrollToTopRequest = dashboardScrollToTop,
+                                            listState = dashboardListState
+                                        )
+                                    }
 
-                            NavigationTab.SCHEDULE -> {
-                                ScheduleScreen(
-                                    state = state,
-                                    onSelectViewMode = { viewModel.setScheduleViewMode(it) },
-                                    onSelectWeek = { viewModel.selectWeek(it) },
-                                    onOpenWeekPicker = { viewModel.openWeekPicker() },
-                                    onInspectCourse = { viewModel.inspectCourse(it) },
-                                    onEditExam = { viewModel.openExamEditor(it) }
-                                )
-                            }
+                                    NavigationTab.SCHEDULE -> {
+                                        ScheduleScreen(
+                                            state = state,
+                                            onSelectViewMode = { viewModel.setScheduleViewMode(it) },
+                                            onSelectWeek = { viewModel.selectWeek(it) },
+                                            onOpenWeekPicker = { viewModel.openWeekPicker() },
+                                            onInspectCourse = { viewModel.inspectCourse(it) },
+                                            onEditExam = { viewModel.openExamEditor(it) },
+                                            scrollToTopRequest = scheduleScrollToTop,
+                                            timelineListState = scheduleTimelineListState,
+                                            weekScrollOffset = scheduleWeekScrollOffset
+                                        )
+                                    }
 
-                            NavigationTab.CHECKLIST -> {
-                                ChecklistScreen(
-                                    state = state,
-                                    onSelectTaskTypeKey = { viewModel.setSelectedTaskType(it) },
-                                    onOpenNewTypeDialog = { viewModel.openNewTaskTypeDialog() },
-                                    onConfirmDeleteType = { viewModel.confirmDeleteTaskType(it) },
-                                    onSelectGroupingMode = { viewModel.setGroupingMode(it) },
-                                    onToggleStatusFilter = { viewModel.toggleStatusFilter(it) },
-                                    onToggleTaskComplete = { viewModel.toggleTaskComplete(it) },
-                                    onToggleTaskStar = { viewModel.toggleTaskStar(it) },
-                                    onInspectTask = { viewModel.inspectTask(it) },
-                                    onConsumeCompletions = { viewModel.consumeCompletions(it) },
-                                    // 从「待办截止」通知进来时定位并高亮那一条。
-                                    highlightedTaskId = state.highlightedTaskId,
-                                    highlightRequest = state.taskHighlightRequest
-                                )
-                            }
+                                    NavigationTab.CHECKLIST -> {
+                                        ChecklistScreen(
+                                            state = state,
+                                            onSelectTaskTypeKey = { viewModel.setSelectedTaskType(it) },
+                                            onOpenNewTypeDialog = { viewModel.openNewTaskTypeDialog() },
+                                            onConfirmDeleteType = { viewModel.confirmDeleteTaskType(it) },
+                                            onSelectGroupingMode = { viewModel.setGroupingMode(it) },
+                                            onToggleStatusFilter = { viewModel.toggleStatusFilter(it) },
+                                            onToggleTaskComplete = { viewModel.toggleTaskComplete(it) },
+                                            onToggleTaskStar = { viewModel.toggleTaskStar(it) },
+                                            onInspectTask = { viewModel.inspectTask(it) },
+                                            onConsumeCompletions = { viewModel.consumeCompletions(it) },
+                                            // 从「待办截止」通知进来时定位并高亮那一条。
+                                            highlightedTaskId = state.highlightedTaskId,
+                                            highlightRequest = state.taskHighlightRequest,
+                                            scrollToTopRequest = checklistScrollToTop,
+                                            listState = checklistListState,
+                                            collapsedGroups = checklistCollapsedGroups,
+                                            onCollapsedGroupsChange = { checklistCollapsedGroups = it },
+                                            onClearFilters = {
+                                                searchVisible = false
+                                                viewModel.setSearchQuery("")
+                                                viewModel.setSelectedTaskType(null)
+                                            }
+                                        )
+                                    }
 
-                            NavigationTab.SETTINGS -> {
-                                SettingsScreen(
-                                    onOpenTransferDialog = { viewModel.openTransferDialog() },
-                                    onOpenCategoryManageDialog = { viewModel.openTaskCategoryManageDialog() },
-                                    onOpenWallpaperDialog = { viewModel.openWallpaperDialog() },
-                                    onOpenOnboardingGuide = { viewModel.openOnboardingGuide() },
-                                    onOpenNotificationDialog = { viewModel.openNotificationSettingsDialog() },
-                                    // 「完成待办前要不要确认」：改完立刻生效，
-                                    // 不用重启也不用等下一次进设置页。
-                                    taskCompleteConfirmEnabled = state.isTaskCompleteConfirmEnabled,
-                                    onTaskCompleteConfirmChange = { viewModel.setTaskCompleteConfirmEnabled(it) },
-                                    // AQI 两套数都在 weather.json 里，拨开关只换显示，不重新联网。
-                                    aqiStandard = state.aqiStandard,
-                                    onAqiStandardChange = { viewModel.setAqiStandard(it) },
-                                    // 「检查更新」：只有手动点才会联网。
-                                    appVersion = BuildConfig.VERSION_NAME,
-                                    isCheckingAppUpdate = state.isCheckingAppUpdate,
-                                    onCheckAppUpdate = { viewModel.checkAppUpdate() }
-                                )
+                                    NavigationTab.SETTINGS -> Unit
+                                }
                             }
                         }
                     }
@@ -878,13 +1097,51 @@ fun MainApp(viewModel: MainViewModel, webSyncViewModel: WebSyncViewModel? = null
             if (!moreDrawerVisible) {
                 FloatingIslandNav(
                     current = state.currentTab,
-                    onSelect = viewModel::setNavigationTab,
+                    onSelect = { tab ->
+                        val idx = swipeTabs.indexOf(tab)
+                        if (state.currentTab == tab && idx >= 0) {
+                            val atRest = mainPagerState.currentPage == idx &&
+                                abs(mainPagerState.currentPageOffsetFraction) < 0.01f
+                            if (atRest) {
+                                when (tab) {
+                                    NavigationTab.DASHBOARD -> dashboardScrollToTop++
+                                    NavigationTab.SCHEDULE -> scheduleScrollToTop++
+                                    NavigationTab.CHECKLIST -> checklistScrollToTop++
+                                    NavigationTab.SETTINGS -> Unit
+                                }
+                            } else {
+                                pagerScope.launch {
+                                    programmaticTabScroll = true
+                                    try {
+                                        mainPagerState.animateScrollToPage(idx, animationSpec = MiuPageSnapSpring)
+                                    } finally {
+                                        programmaticTabScroll = false
+                                    }
+                                }
+                            }
+                        } else {
+                            viewModel.setNavigationTab(tab)
+                        }
+                    },
+                    pageProgress = if (state.currentTab != NavigationTab.SETTINGS) {
+                        {
+                            (mainPagerState.currentPage + mainPagerState.currentPageOffsetFraction)
+                                .coerceIn(0f, swipeTabs.lastIndex.toFloat())
+                        }
+                    } else {
+                        null
+                    },
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
 
-            // FAB 抬到浮岛之上，别和岛叠在一起
-            val fabVisible = !moreDrawerVisible && (state.currentTab == NavigationTab.CHECKLIST || state.currentTab == NavigationTab.SCHEDULE)
+            // FAB 抬到浮岛之上，别和岛叠在一起；读 targetPage 让滑向课表/清单松手瞬间同步显现
+            val visualTab = if (state.currentTab == NavigationTab.SETTINGS) {
+                NavigationTab.SETTINGS
+            } else {
+                swipeTabs.getOrElse(mainPagerState.targetPage) { state.currentTab }
+            }
+            val fabVisible = !moreDrawerVisible && (visualTab == NavigationTab.CHECKLIST || visualTab == NavigationTab.SCHEDULE)
             // FAB 贴在**内容列**的右下角，不是整屏的右下角：
             // 宽屏上内容收进居中的内容列，FAB 却还贴着屏幕右边，就飘到内容之外去了。
             //
@@ -1007,7 +1264,9 @@ fun MainApp(viewModel: MainViewModel, webSyncViewModel: WebSyncViewModel? = null
 
         // Inspect Course Linkage Sheet (课表课程详情与关联待办弹层：待办详情与编辑弹层置于其上层)
         state.inspectingCourse?.let { courseWithSlots ->
-            val linkedTasks = state.tasks.filter { it.courseId == courseWithSlots.course.id }
+            val linkedTasks = remember(state.tasks, courseWithSlots.course.id) {
+                state.tasks.filter { it.courseId == courseWithSlots.course.id }
+            }
             CourseLinkageSheet(
                 courseWithSlots = courseWithSlots,
                 linkedTasks = linkedTasks,
@@ -1298,7 +1557,9 @@ fun MainApp(viewModel: MainViewModel, webSyncViewModel: WebSyncViewModel? = null
             CategoryRulesDialog(
                 rules = state.categoryRules,
                 // 批量设置的波及范围要显式告诉用户：改的不是这一行，而是这一类下的每一门课。
-                courseCountByCategory = state.courses.groupingBy { it.category }.eachCount(),
+                courseCountByCategory = remember(state.courses) {
+                    state.courses.groupingBy { it.category }.eachCount()
+                },
                 onDismiss = { viewModel.closeCategoryRulesDialog() },
                 onApply = { viewModel.applyCategoryRules(it) }
             )

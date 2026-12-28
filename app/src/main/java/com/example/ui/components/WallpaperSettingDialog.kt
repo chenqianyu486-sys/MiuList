@@ -61,6 +61,7 @@ import com.example.data.model.WallpaperConfig
 import com.example.data.model.WallpaperPresets
 import com.example.data.model.WallpaperType
 import com.example.ui.theme.DefaultWallpaperGradient
+import com.example.ui.theme.LimeGreenOnLight
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WallpaperCardFaceAlpha
 import com.example.ui.theme.WallpaperCardFaceTint
@@ -216,7 +217,7 @@ fun WallpaperSettingDialog(
                                 Icon(
                                     imageVector = Icons.Outlined.AddPhotoAlternate,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = LimeGreenOnLight,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -325,14 +326,22 @@ fun WallpaperSettingDialog(
 
                 // 4. 背景柔焦（仅自定义照片）：三档预设，不给连续滑杆
                 if (currentConfig.type == WallpaperType.CUSTOM) {
-                    TierSection(
-                        title = "背景柔焦",
-                        subtitle = "清晰档保留原图，柔和 / 很柔是两档预设",
-                        tiers = SoftFocusTiers,
-                        selectedValue = currentConfig.softFocus,
-                        onSelect = onUpdateSoftFocus,
-                        testTag = "wallpaper_soft_focus_tiers"
-                    )
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        TierSection(
+                            title = "背景柔焦",
+                            subtitle = "清晰档保留原图，柔和 / 很柔是两档预设",
+                            tiers = SoftFocusTiers,
+                            selectedValue = currentConfig.softFocus,
+                            onSelect = onUpdateSoftFocus,
+                            testTag = "wallpaper_soft_focus_tiers"
+                        )
+                    } else {
+                        Text(
+                            text = "背景柔焦效果需 Android 12 及以上系统支持",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
                 }
 
@@ -642,7 +651,7 @@ private fun PresetWallpaperChip(
                     lineHeight = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 ),
-                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                color = if (isSelected) LimeGreenOnLight else MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,

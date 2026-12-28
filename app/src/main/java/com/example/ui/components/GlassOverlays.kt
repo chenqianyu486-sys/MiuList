@@ -1,7 +1,7 @@
 package com.example.ui.components
 
 import android.view.WindowManager
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.Spring
@@ -55,9 +55,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -79,12 +81,19 @@ import com.example.ui.theme.GlassTintNeutral
 import com.example.ui.theme.LocalEffectiveFontScale
 import com.example.ui.theme.LocalLayoutScale
 import com.example.ui.theme.OverlayHazeState
+import com.example.ui.theme.SheetDismissFraction
 import com.example.ui.theme.adaptivePanelPadding
 import com.example.ui.theme.glassSurface
+import com.example.ui.theme.inverseRubberBand
 import com.example.ui.theme.panelSafeArea
 import com.example.ui.theme.rememberContentMaxWidth
+import com.example.ui.theme.rememberMiuHaptics
+import com.example.ui.theme.rubberBand
 import com.example.ui.theme.scaledWithText
+import com.example.ui.theme.sheetReleaseShouldDismiss
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 
 /** 弹层圆角。原来所有 AlertDialog 都写死 20.dp，页内卡片也是同一档。 */
@@ -308,12 +317,22 @@ fun GlassOverlayHost(
         )
     }
 
-    BackHandler(enabled = true) {
-        dismissWithAnimation()
+    // 返回手势跟手：全部在 draw 阶段读取进度，避免逐帧重组整个弹窗子树。
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    PredictiveBackHandler(enabled = true) { progress ->
+        try {
+            progress.collect { backProgress = it.progress }
+            dismissWithAnimation()
+        } catch (e: CancellationException) {
+            coroutineScope.launch {
+                Animatable(backProgress).animateTo(0f, spring(dampingRatio = 0.9f)) {
+                    backProgress = value
+                }
+            }
+            throw e
+        }
     }
 
-    val currentProgress = enterAnimatable.value.coerceIn(0f, 1f)
-    val currentScrimAlpha = scrimAlpha * currentProgress
     // 面板宽度上限跟着**内容列**走：宽屏上弹层比底下那一列还宽，
     // 看起来就像弹层不属于这个 App；而内容列本身现在会随窗口放宽
     // （手机 480dp、平板最高 680dp，见 Responsive.kt）。
@@ -323,7 +342,10 @@ fun GlassOverlayHost(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = currentScrimAlpha))
+            .drawBehind {
+                val p = enterAnimatable.value.coerceIn(0f, 1f)
+                drawRect(Color.Black.copy(alpha = scrimAlpha * p))
+            }
             // 遮罩层自己吃掉点击：外面那一大片空白就是「点外面关闭」的区域。
             // indication 置 null，只消费事件、不留涟漪。
             .clickable(
@@ -386,8 +408,10 @@ fun GlassOverlayHost(
                     .widthIn(max = contentMaxWidth)
                     .heightIn(max = availableHeight)
                     .graphicsLayer {
-                        alpha = currentProgress
-                        val scale = 0.92f + 0.08f * currentProgress
+                        val p = enterAnimatable.value.coerceIn(0f, 1f)
+                        alpha = p
+                        val backScale = 1f - (1f - DialogBackMinScale) * backProgress
+                        val scale = (0.92f + 0.08f * p) * backScale
                         scaleX = scale
                         scaleY = scale
                     }
@@ -398,10 +422,10 @@ fun GlassOverlayHost(
                         interactionSource = remember { MutableInteractionSource() }
                     ) {}
                     .selectableGroup()
-                    .padding(24.dp),
+                    .padding(horizontal = 22.dp, vertical = 20.dp),
             ) {
                 title?.let {
-                    Box(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) { it() }
+                    Box(modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)) { it() }
                 }
                 text?.let {
                     // 文本区**按内容高度占位**（fill = false）：
@@ -435,8 +459,8 @@ fun GlassOverlayHost(
                     }
                 } else {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
-                        horizontalArrangement = Arrangement.End,
+                        modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         dismissButton?.invoke()
@@ -488,8 +512,9 @@ fun panelScrollMaxHeight(designHeight: Dp): Dp {
  *    但**只在内容整体已经在顶时**才接管（见参数 `contentAtTop`）——
  *    内容滚到头时那一下「滑不动」的剩余位移不属于「关闭弹层」，
  *    抢过来拖动弹层会让弹层沉下去并淡到 20% 不透明度，看着像「弹层突然变透」；
- * 5. 阻尼与弹性复位：向上推带有橡胶阻尼感，下拉未达阈值松手时自然回弹，超过阈值顺势滑出屏幕；
- * 6. 返回键/点击遮罩平滑退场：播放顺滑的下沉淡出动画后再触发销毁。
+ * 5. 阻尼与弹性复位：在静止位置继续往上拉时，弹层从底边轻轻抻长一点（越拉越沉，上限 [SheetPullUpMax]），
+ *    松手干脆收回；下拉未达阈值松手时自然回弹，超过阈值顺势滑出屏幕，但松手时往上甩一律回弹；
+ * 6. 返回键/点击遮罩平滑退场：播放顺滑的下沉淡出动画后再触发销毁；返回手势跟手下沉一小段（[SheetBackSinkMax]）。
  */
 @Composable
 fun GlassBottomSheetHost(
@@ -536,8 +561,16 @@ fun GlassBottomSheetHost(
     // 展开动画进度：0f = 完全在屏幕底部外，1f = 完全展开就位
     val enterAnimatable = remember { Animatable(0f) }
 
-    // 实时下拉拖拽偏移量（向下拖为正）
+    // 实时下拉拖拽偏移量（向下拖为正，永远 ≥ 0）
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
+    // 在静止位置继续往上拉的**原始**位移（≥ 0）与**视觉**位移（≥ 0）。
+    // 视觉位移直接参与弹簧回弹，中途被手指再接住时用 inverseRubberBand 反算回原始位移。
+    var pullUpRawPx by remember { mutableFloatStateOf(0f) }
+    var pullUpVisualPx by remember { mutableFloatStateOf(0f) }
+
+    // 系统返回手势的进度（0~1），弹层跟着往下沉一小段。
+    var backProgress by remember { mutableFloatStateOf(0f) }
 
     // 防止多次触发关闭回调
     var isDismissing by remember { mutableStateOf(false) }
@@ -555,6 +588,34 @@ fun GlassBottomSheetHost(
         }
     }
 
+    val pullUpMaxPx = with(density) { SheetPullUpMax.toPx() }
+    val backSinkMaxPx = with(density) { SheetBackSinkMax.toPx() }
+
+    val computeEffectiveHeight: () -> Float = {
+        if (sheetHeightPx > 0f) sheetHeightPx else screenHeightPx
+    }
+
+    // 拖拽触发关闭：直接从当前 dragOffsetY 出发并继承松手初速度，无顿挫、无超程。
+    val dismissFromDrag: (Float) -> Unit = { velocityY ->
+        if (!isDismissing) {
+            isDismissing = true
+            val targetPx = computeEffectiveHeight()
+            coroutineScope.launch {
+                Animatable(dragOffsetY).animateTo(
+                    targetValue = targetPx,
+                    initialVelocity = velocityY.coerceAtLeast(0f),
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = 460f
+                    )
+                ) {
+                    dragOffsetY = value
+                }
+                onDismissRequest()
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         enterAnimatable.animateTo(
             targetValue = 1f,
@@ -565,44 +626,94 @@ fun GlassBottomSheetHost(
         )
     }
 
-    BackHandler(enabled = true) {
-        dismissWithAnimation()
+    // 返回手势跟手：只沉一小段（[SheetBackSinkMax]），松手才真的收走；取消就干脆地收回。
+    PredictiveBackHandler(enabled = true) { progress ->
+        try {
+            progress.collect { backProgress = it.progress }
+            dismissWithAnimation()
+        } catch (e: CancellationException) {
+            coroutineScope.launch {
+                Animatable(backProgress).animateTo(0f, spring(dampingRatio = 0.9f)) {
+                    backProgress = value
+                }
+            }
+            throw e
+        }
     }
-
-    // 在第 0 帧尚未完成测量时，默认使用 screenHeightPx，确保首帧绝对在屏幕外，无任何闪烁
-    val effectiveHeight = if (sheetHeightPx > 0f) sheetHeightPx else screenHeightPx
-    val enterOffsetY = effectiveHeight * (1f - enterAnimatable.value)
-    val currentOffsetY = (enterOffsetY + dragOffsetY).coerceAtLeast(0f)
-
-    val currentFraction = if (effectiveHeight > 0f) {
-        (1f - (currentOffsetY / effectiveHeight)).coerceIn(0f, 1f)
-    } else {
-        enterAnimatable.value
-    }
-
-    val currentScrimAlpha = scrimAlpha * currentFraction
 
     val velocityTracker = remember { VelocityTracker() }
+    val haptics = rememberMiuHaptics()
 
     val defaultDismissThreshold = with(density) { 120.dp.toPx() }
     val dismissVelocityThreshold = with(density) { 1000.dp.toPx() }
+    val dismissThresholdPx = if (sheetHeightPx > 0f) sheetHeightPx * SheetDismissFraction else defaultDismissThreshold
+
+    // 回弹只有一个：手指再次按上来时先把它停掉，免得两路同时改位移、弹层发抖。
+    var settleJob by remember { mutableStateOf<Job?>(null) }
+    // 触感只在「刚跨过去」那一下给，回到线内才重新算。
+    var pastDismissThreshold by remember { mutableStateOf(false) }
+    var pullUpTicked by remember { mutableStateOf(false) }
+
+    // 统一入口：delta 向下为正。先还掉反方向的那一份，再记到自己这一边，
+    // 所以往上推过之后立刻往下拉，弹层马上就跟手，没有一段空走。
+    val applyDrag: (Float) -> Unit = { delta ->
+        if (settleJob?.isActive == true) {
+            settleJob?.cancel()
+            // 上拉回弹中途被手指再次接住：反算回原始位移以无缝衔接。
+            if (pullUpVisualPx > 0f && pullUpRawPx == 0f) {
+                pullUpRawPx = inverseRubberBand(pullUpVisualPx, pullUpMaxPx)
+            }
+        }
+        if (delta > 0f) {
+            val repay = minOf(pullUpRawPx, delta)
+            pullUpRawPx -= repay
+            dragOffsetY += delta - repay
+        } else if (delta < 0f) {
+            val repay = minOf(dragOffsetY, -delta)
+            dragOffsetY -= repay
+            pullUpRawPx += -delta - repay
+        }
+        pullUpVisualPx = rubberBand(pullUpRawPx, pullUpMaxPx)
+        val past = dragOffsetY > dismissThresholdPx
+        if (past && !pastDismissThreshold) haptics.tick()
+        pastDismissThreshold = past
+        if (pullUpRawPx == 0f) {
+            pullUpTicked = false
+        } else if (!pullUpTicked && pullUpVisualPx >= pullUpMaxPx * 0.8f) {
+            pullUpTicked = true
+            haptics.tick()
+        }
+    }
 
     val handleDragEnd: (Float) -> Unit = { velocityY ->
-        val dismissThreshold = if (sheetHeightPx > 0f) sheetHeightPx * 0.28f else defaultDismissThreshold
-        if (dragOffsetY > dismissThreshold || velocityY > dismissVelocityThreshold) {
-            dismissWithAnimation()
-        } else {
-            coroutineScope.launch {
-                val anim = Animatable(dragOffsetY)
-                anim.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(
-                        dampingRatio = 0.82f,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                ) {
-                    dragOffsetY = value
+        val thresholdHeight = dismissThresholdPx / SheetDismissFraction
+        when {
+            pullUpRawPx > 0f || pullUpVisualPx > 0f -> {
+                pullUpRawPx = 0f
+                settleJob = coroutineScope.launch {
+                    // 上拉只是反馈：直接对视觉位移做临界阻尼弹簧回收，无滞顿。
+                    Animatable(pullUpVisualPx).animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = 700f
+                        )
+                    ) { pullUpVisualPx = value }
+                    pullUpTicked = false
                 }
+            }
+            sheetReleaseShouldDismiss(dragOffsetY, velocityY, thresholdHeight, dismissVelocityThreshold) ->
+                dismissFromDrag(velocityY)
+            else -> settleJob = coroutineScope.launch {
+                Animatable(dragOffsetY).animateTo(
+                    targetValue = 0f,
+                    initialVelocity = velocityY,
+                    animationSpec = spring(
+                        dampingRatio = 0.88f,
+                        stiffness = 460f
+                    )
+                ) { dragOffsetY = value }
+                pastDismissThreshold = false
             }
         }
     }
@@ -611,14 +722,23 @@ fun GlassBottomSheetHost(
     // 内容侧每次重组传进来的 lambda 都是新的，直接捕获会读到过期的判断。
     // rememberUpdatedState 保证回调里读到的一定是最新的一份。
     val currentContentAtTop by rememberUpdatedState(contentAtTop)
+    val currentApplyDrag by rememberUpdatedState(applyDrag)
+    val currentHandleDragEnd by rememberUpdatedState(handleDragEnd)
 
-    val nestedScrollConnection = remember(sheetHeightPx) {
+    val nestedScrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val delta = available.y
+                // 弹层已经被拉开（往下或往上）时，反方向的手势先把弹层收回原位，
+                // 收完之前内容不动。
                 if (delta < 0 && dragOffsetY > 0f) {
                     val consumed = delta.coerceAtLeast(-dragOffsetY)
-                    dragOffsetY += consumed
+                    currentApplyDrag(consumed)
+                    return Offset(0f, consumed)
+                }
+                if (delta > 0 && pullUpRawPx > 0f) {
+                    val consumed = delta.coerceAtMost(pullUpRawPx)
+                    currentApplyDrag(consumed)
                     return Offset(0f, consumed)
                 }
                 return Offset.Zero
@@ -629,6 +749,7 @@ fun GlassBottomSheetHost(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
                 val delta = available.y
                 // **只有内容整体已经在顶时**，剩下的下拉位移才是「把弹层往下带」。
                 //
@@ -641,27 +762,33 @@ fun GlassBottomSheetHost(
                 // 看着就是「弹层突然变透」。
                 //
                 // 所以判断权交给内容：[contentAtTop] 只有内容自己知道。
-                if (delta > 0 && source == NestedScrollSource.UserInput && currentContentAtTop()) {
-                    dragOffsetY += delta
+                if (delta > 0 && currentContentAtTop()) {
+                    currentApplyDrag(delta)
+                    return Offset(0f, delta)
+                }
+                // 内容推到底（或本来就推不动）之后剩下的上推，交给弹层做那一点抵抗。
+                // 弹层吃掉它，内容自己的越界拉伸就不会再叠一层。
+                if (delta < 0 && dragOffsetY == 0f) {
+                    currentApplyDrag(delta)
                     return Offset(0f, delta)
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (dragOffsetY > 0f) {
-                    handleDragEnd(available.y)
+                if (dragOffsetY > 0f || pullUpRawPx > 0f) {
+                    currentHandleDragEnd(available.y)
                     return available
                 }
                 return Velocity.Zero
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                // 只有弹层真的被拖下去过，惯性收尾才轮到它做决定。
+                // 只有弹层真的被拖动过，惯性收尾才轮到它做决定。
                 // 内容自己的快速滚动（长备注一甩到底）也会走到这里并带着大速度，
                 // 不加这个判断，甩一下内容就把整个弹层甩关了。
-                if (dragOffsetY > 0f) {
-                    handleDragEnd(available.y)
+                if (dragOffsetY > 0f || pullUpRawPx > 0f) {
+                    currentHandleDragEnd(available.y)
                 }
                 return available
             }
@@ -671,7 +798,12 @@ fun GlassBottomSheetHost(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = currentScrimAlpha))
+            .drawBehind {
+                val h = computeEffectiveHeight()
+                val offset = h * (1f - enterAnimatable.value) + dragOffsetY + backSinkMaxPx * backProgress
+                val fraction = if (h > 0f) (1f - (offset / h)).coerceIn(0f, 1f) else enterAnimatable.value
+                drawRect(Color.Black.copy(alpha = scrimAlpha * fraction))
+            }
             // 遮罩层自己吃掉点击：外面那一大片空白就是「点外面关闭」的区域。
             //
             // 和面板一样用 pointerInput 而不是 clickable：clickable 是语义合并边界，
@@ -690,9 +822,23 @@ fun GlassBottomSheetHost(
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
                 .padding(top = 24.dp)
                 // Haze 按布局定位缓存采样坐标，纯图层平移会让入场后的坐标滞留在屏幕外。
-                .offset { IntOffset(0, currentOffsetY.roundToInt()) }
+                .offset {
+                    val h = computeEffectiveHeight()
+                    val offsetY = h * (1f - enterAnimatable.value) + dragOffsetY + backSinkMaxPx * backProgress
+                    IntOffset(0, offsetY.roundToInt())
+                }
                 .graphicsLayer {
-                    alpha = (0.2f + 0.8f * currentFraction).coerceIn(0f, 1f)
+                    val h = computeEffectiveHeight()
+                    val offsetY = h * (1f - enterAnimatable.value) + dragOffsetY + backSinkMaxPx * backProgress
+                    val fraction = if (h > 0f) (1f - (offsetY / h)).coerceIn(0f, 1f) else enterAnimatable.value
+                    alpha = (0.2f + 0.8f * fraction).coerceIn(0f, 1f)
+                    // 上拉抵抗：从底边往上轻轻抻长一点（最多 [SheetPullUpMax]）。
+                    // 不平移：玻璃面铺到窗口底，平移会在底边露出一条缝。
+                    val pullPx = pullUpVisualPx
+                    if (pullPx > 0f && size.height > 0f) {
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                        scaleY = 1f + pullPx / size.height
+                    }
                 }
                 .glassOverlaySurface(
                     shape = shape,
@@ -756,39 +902,37 @@ fun GlassBottomSheetHost(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .pointerInput(Unit) {
+                                    var handleDragY = 0f
                                     detectVerticalDragGestures(
                                         onDragStart = {
+                                            settleJob?.cancel()
+                                            handleDragY = 0f
                                             velocityTracker.resetTracking()
                                         },
                                         onVerticalDrag = { change, dragAmount ->
                                             change.consume()
-                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                            if (dragAmount > 0) {
-                                                dragOffsetY += dragAmount
-                                            } else {
-                                                if (dragOffsetY > 0) {
-                                                    dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
-                                                } else {
-                                                    dragOffsetY += dragAmount * 0.2f
-                                                }
-                                            }
+                                            // 手柄挂在会 .offset 下移的面板内，change.position 是局部坐标导致测速失真；
+                                            // 改用累计位移还原真实的屏幕空间甩动速度。
+                                            handleDragY += dragAmount
+                                            velocityTracker.addPosition(change.uptimeMillis, Offset(0f, handleDragY))
+                                            currentApplyDrag(dragAmount)
                                         },
                                         onDragEnd = {
-                                            handleDragEnd(velocityTracker.calculateVelocity().y)
+                                            currentHandleDragEnd(velocityTracker.calculateVelocity().y)
                                         },
                                         onDragCancel = {
-                                            handleDragEnd(0f)
+                                            currentHandleDragEnd(0f)
                                         }
                                     )
                                 }
-                                .padding(top = 10.dp, bottom = 4.dp),
+                                .padding(top = 10.dp, bottom = 6.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(width = 36.dp, height = 4.5.dp)
+                                    .size(width = 34.dp, height = 4.dp)
                                     .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+                                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.24f))
                             )
                         }
                     }
@@ -798,6 +942,15 @@ fun GlassBottomSheetHost(
         }
     }
 }
+
+/** 底部弹层上拉抵抗的上限：只是「拉不动」的暗示，抻得再多就重了。 */
+private val SheetPullUpMax = 12.dp
+
+/** 返回手势进行中，底部弹层最多跟着沉下去这么多；松手才真正收走。 */
+private val SheetBackSinkMax = 48.dp
+
+/** 返回手势进行中，居中弹窗最多缩到这一档。 */
+private const val DialogBackMinScale = 0.96f
 
 /** 底部弹层里的标准内容块：留出底部呼吸、左右对齐，支持内容超出时优雅滚动。 */
 @Composable

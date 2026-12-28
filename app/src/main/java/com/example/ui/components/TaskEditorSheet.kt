@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,19 +34,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
@@ -58,8 +58,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -84,13 +86,21 @@ import com.example.data.model.TaskStar
 import com.example.data.model.TaskType
 import com.example.data.model.TaskTypes
 import com.example.ui.theme.AdaptiveDialogContent
+import com.example.ui.theme.AlertRedText
 import com.example.ui.theme.ChipSurfaceNeutral
+import com.example.ui.theme.LimeGreenOnLight
+import com.example.ui.theme.LimeGreenOnPrimary
+import com.example.ui.theme.LimeGreenPrimary
+import com.example.ui.theme.LimeGreenTileFaint
 import com.example.ui.theme.readableOn
+import com.example.ui.theme.rememberMiuHaptics
 import com.example.ui.theme.scaledWithText
 import com.example.ui.theme.withNoteLineHeight
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -228,13 +238,16 @@ fun TaskEditorSheet(
         editorBaseline(initialTask, initialIndex, defaultDue)
     }
 
-    var title by remember { mutableStateOf(initialTask?.title ?: "") }
-    var description by remember { mutableStateOf(initialTask?.description ?: "") }
+    val editorDraftKey = remember(initialTask?.id, initialTask?.title, initialTask?.description, initialTask?.dueDateTimestamp, preselectedCourseId) {
+        Any()
+    }
+    var title by remember(editorDraftKey) { mutableStateOf(initialTask?.title ?: "") }
+    var description by remember(editorDraftKey) { mutableStateOf(initialTask?.description ?: "") }
     // 类型存 key 字符串（枚举名 / CUSTOM:<id> / 空串），不再存枚举：
     // 用户新建的类型不在枚举里，存枚举就等于把新建的类型在编辑时也一起丢掉。
     // 新建待办时默认不选类型——「先想清楚这条属于哪类」不该是记一件事的前置条件。
-    var selectedTypeKey by remember { mutableStateOf(initialTask?.taskType.orEmpty()) }
-    var isStarred by remember {
+    var selectedTypeKey by remember(editorDraftKey) { mutableStateOf(initialTask?.taskType.orEmpty()) }
+    var isStarred by remember(editorDraftKey) {
         mutableStateOf(
             // 旧的三级值（高/中/低）在这里就已经归一成两态了。
             initialTask?.let { TaskStar.isMarked(it.priority) } ?: false
@@ -244,8 +257,8 @@ fun TaskEditorSheet(
     // 截止存真实时间戳，不存「几天后」的偏移——偏移只在保存那一刻才有意义。
     // 关掉「不设截止」时 dueMillis 里的值原样留着不清零，这样用户改主意打开它，
     // 日期回到刚才那个而不是跳成 6 天后。
-    var hasDue by remember { mutableStateOf(draftHasDue) }
-    var dueMillis by remember { mutableStateOf(draftDueMillis) }
+    var hasDue by remember(editorDraftKey) { mutableStateOf(draftHasDue) }
+    var dueMillis by remember(editorDraftKey) { mutableStateOf(draftDueMillis) }
     val dueCal = remember(dueMillis) { AppZone.calendar(dueMillis) }
 
     // ---- 有没有改动过 ----
@@ -362,7 +375,7 @@ fun TaskEditorSheet(
                         placeholder = "待办名称",
                         textStyle = MaterialTheme.typography.titleLarge.copy(
                             fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
+                            fontSize = 19.sp,
                             color = MaterialTheme.colorScheme.onSurface,
                             textDecoration = if (initialTask?.isCompleted == true) {
                                 TextDecoration.LineThrough
@@ -376,6 +389,7 @@ fun TaskEditorSheet(
                         // 行数**不设上限**：名字再长也照原样折行，不截断（原来卡在两行）。
                         // 键盘动作仍是「下一项」，所以回车不会打出换行。
                         singleLine = false,
+                        restingUnderline = false,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                         keyboardActions = KeyboardActions(
                             onNext = { focusManager.moveFocus(FocusDirection.Down) }
@@ -385,11 +399,19 @@ fun TaskEditorSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     if (initialTask?.isCompleted == true) {
-                        Text(
-                            text = "已完成",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(LimeGreenTileFaint)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "已完成",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = LimeGreenOnLight
+                            )
+                        }
                         Spacer(modifier = Modifier.width(6.dp))
                     }
                     TaskStarToggle(
@@ -408,7 +430,7 @@ fun TaskEditorSheet(
                 PlainTextInput(
                     value = description,
                     onValueChange = { description = it },
-                    placeholder = "（点击编辑备注）",
+                    placeholder = "添加备注…",
                     // 备注是**用户自己写的段落**：行高按 [withNoteLineHeight] 走 1.25 倍字号。
                     // 输入框里做不了段间距（加空行会破坏光标位置），
                     // 所以这里只管行高；段间距在只读展示时由 [NoteText] 负责。
@@ -416,17 +438,9 @@ fun TaskEditorSheet(
                         fontSize = 14.sp,
                         color = MaterialTheme.colorScheme.onSurface
                     ).withNoteLineHeight(),
-                    // 提示用**小号灰字**。
-                    //
-                    // 这条备注区是**无边框**的（静止时连底线都不留），平时读起来
-                    // 就是一段正文 —— 用户未必看得出这里能点。所以空着的时候得有一句
-                    // 明说「这儿可以写」。
-                    //
-                    // 字号必须比正文**小**：跟正文一样大会被当成一条真的备注读进去，
-                    // 于是「点击编辑备注」自己变成了一条备注。
                     placeholderTextStyle = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                     ),
                     singleLine = false,
                     restingUnderline = false,
@@ -435,23 +449,17 @@ fun TaskEditorSheet(
                     testTag = "task_description_input"
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
-                HairLine()
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 // ---- 待办分类 ----
                 // 分类是一行横排：内置 3 个 + 用户新建的，数量不可控，
                 // 所以既用横向滚动，又在最前面留一个「未分类」的落点。
-                // 「未分类」不是一种分类，是「这条不属于任何分类」——它必须一直摆在
-                // 第一位，否则一旦有人建了自定义分类，想清掉分类就得先滚回最左端。
-                // 措辞跟列表页那个兜底分组（ChecklistScreen 的 NO_TYPE_GROUP_TITLE）一致：
-                // 「不设」是个否定式选择，读起来像「这项可以不设」，而它其实是个归类名。
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
                         .semantics { contentDescription = "待办分类" },
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     TypeChoiceChip(
                         label = TASK_TYPE_NONE_LABEL,
@@ -462,6 +470,7 @@ fun TaskEditorSheet(
                         TypeChoiceChip(
                             label = option.label,
                             selected = selectedTypeKey == option.key,
+                            accentDotColor = parseColor(option.colorHex),
                             onClick = {
                                 val previousTypeKey = selectedTypeKey
                                 selectedTypeKey = option.key
@@ -480,201 +489,210 @@ fun TaskEditorSheet(
                         )
                     }
                     // 建类型必须能从「给一条待办选类型」这件事直接发生。
-                    // 放到设置页去新建，就等于要求用户先想清楚「我现在到底是在配置
-                    // 还是在记事」——而绝大多数人是在记到一半才发现缺一类才去找这个功能。
                     TypeChoiceChip(
                         label = "+ 新建",
                         selected = false,
+                        subtle = true,
                         onClick = onCreateTaskType,
                         testTag = "create_task_type_chip"
                     )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                // ---- 截止 ----
-                // 「不设截止」是开关而不是又一个日期选项：
-                // 「不设」和某个具体日期不是同一条轴上的两个值，混在一排里
-                // 只会让人以为不设=某个日期。关掉时日期/时间两段一起收起来，
-                // 留一个写死的日期在那儿等于在暗示「这条其实有截止」。
-                EditorRow(label = "截止") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CompactSwitch(checked = hasDue, onCheckedChange = { hasDue = it })
-                        if (hasDue) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            PickerSegment(
-                                text = "${dueCal.get(Calendar.MONTH) + 1}月${dueCal.get(Calendar.DAY_OF_MONTH)}日",
-                                // 日期段比时间段**多分一点权重**：「10月27日」比「23:59」宽
-                                // 一倍多，两段平分时极端字号（系统 2.0）下日期会正好差一个字
-                                // ——「日」被挤掉，读出来是「10月27」。
-                                modifier = Modifier.weight(1.2f),
-                                onClick = { showDatePicker = true }
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            PickerSegment(
-                                text = String.format(
-                                    Locale.getDefault(), "%02d:%02d",
-                                    dueCal.get(Calendar.HOUR_OF_DAY),
-                                    dueCal.get(Calendar.MINUTE)
-                                ),
-                                modifier = Modifier.weight(1f),
-                                onClick = { showTimePicker = true }
-                            )
-                        } else {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = NO_DUE_TEXT,
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                // ---- 关联课程 ----
-                // 整行可点（含标签）：滚筒默认收着，用户得知道这一行能展开。
-                // 只让课程名那截可点的话，「课程」两个字反而像纯说明文字。
-                EditorRow(label = "课程", onClick = { courseExpanded = !courseExpanded }) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (selectedCourse != null) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(parseColor(selectedCourse.colorHex))
-                            )
-                            Spacer(modifier = Modifier.width(7.dp))
-                        }
-                        Text(
-                            text = selectedCourse?.name ?: TaskEntity.UNLINKED_COURSE_NAME,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (selectedCourse == null) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                // ---- 元数据聚合轻白卡：截止 + 关联课程 ----
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(OverlaySurfaceLight)
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                ) {
+                    EditorRow(label = "截止") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CompactSwitch(checked = hasDue, onCheckedChange = { hasDue = it })
+                            if (hasDue) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                PickerSegment(
+                                    text = "${dueCal.get(Calendar.MONTH) + 1}月${dueCal.get(Calendar.DAY_OF_MONTH)}日",
+                                    // 日期段比时间段**多分一点权重**：「10月27日」比「23:59」宽
+                                    // 一倍多，两段平分时极端字号（系统 2.0）下日期会正好差一个字
+                                    // ——「日」被挤掉，读出来是「10月27」。
+                                    modifier = Modifier.weight(1.2f),
+                                    onClick = { showDatePicker = true }
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                PickerSegment(
+                                    text = String.format(
+                                        Locale.getDefault(), "%02d:%02d",
+                                        dueCal.get(Calendar.HOUR_OF_DAY),
+                                        dueCal.get(Calendar.MINUTE)
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { showTimePicker = true }
+                                )
                             } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (selectedCourse != null && selectedCourse.category.isNotBlank()) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = selectedCourse.category,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.ExpandMore,
-                            contentDescription = if (courseExpanded) "收起课程选择" else "更换关联课程",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                if (courseExpanded) {
-                    CourseWheelPicker(
-                        options = courseOptions,
-                        selectedIndex = selectedIndex,
-                        // 状态由外面持有：弹层要靠它判断内容是不是整体在顶
-                        listState = wheelListState,
-                        onSelected = { index ->
-                            val previousCourse = courseOptions.getOrNull(selectedIndex)
-                            selectedIndex = index
-                            // 换课程同样**不写标题**（理由同上面的分类 chip）
-                            val c = courseOptions.getOrNull(index)
-                            if (c != null) {
-                                nextAutoTitle(
-                                    isNewTask = !isExistingTask,
-                                    currentTitle = title,
-                                    // 上一门课是「不关联课程」时没有模板可言：
-                                    // 传空串（任何非空标题都匹配不上它）。
-                                    oldTemplate = previousCourse?.let { autoTitle(selectedTypeKey, it) } ?: "",
-                                    newTemplate = autoTitle(selectedTypeKey, c)
-                                )?.let { title = it }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = NO_DUE_TEXT,
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
+                    }
+
+                    GlassOverlayDivider()
+
+                    // 整行可点（含标签）：滚筒默认收着，用户得知道这一行能展开。
+                    val expandRotation by animateFloatAsState(
+                        targetValue = if (courseExpanded) 180f else 0f,
+                        animationSpec = tween(durationMillis = 180),
+                        label = "course_expand_arrow"
                     )
+                    EditorRow(
+                        label = "课程",
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)),
+                        onClick = { courseExpanded = !courseExpanded }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (selectedCourse != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(parseColor(selectedCourse.colorHex))
+                                )
+                                Spacer(modifier = Modifier.width(7.dp))
+                            }
+                            Text(
+                                text = selectedCourse?.name ?: TaskEntity.UNLINKED_COURSE_NAME,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (selectedCourse == null) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (selectedCourse != null && selectedCourse.category.isNotBlank()) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = selectedCourse.category,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = if (courseExpanded) "收起课程选择" else "更换关联课程",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .rotate(expandRotation)
+                            )
+                        }
+                    }
+
+                    if (courseExpanded) {
+                        CourseWheelPicker(
+                            options = courseOptions,
+                            selectedIndex = selectedIndex,
+                            // 状态由外面持有：弹层要靠它判断内容是不是整体在顶
+                            listState = wheelListState,
+                            onSelected = { index ->
+                                val previousCourse = courseOptions.getOrNull(selectedIndex)
+                                selectedIndex = index
+                                // 换课程同样**不写标题**（理由同上面的分类 chip）
+                                val c = courseOptions.getOrNull(index)
+                                if (c != null) {
+                                    nextAutoTitle(
+                                        isNewTask = !isExistingTask,
+                                        currentTitle = title,
+                                        // 上一门课是「不关联课程」时没有模板可言：
+                                        // 传空串（任何非空标题都匹配不上它）。
+                                        oldTemplate = previousCourse?.let { autoTitle(selectedTypeKey, it) } ?: "",
+                                        newTemplate = autoTitle(selectedTypeKey, c)
+                                    )?.let { title = it }
+                                }
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
                 }
             }
 
             // ---------- 固定操作栏 ----------
-            // 不跟着内容滚：保存按钮必须**一直看得见**。表单一长就把它推进滚动区
-            // 看不见，表现就和「点了没反应」一样。
+            GlassOverlayDivider(modifier = Modifier.padding(horizontal = 20.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
-                    .padding(top = 4.dp, bottom = 16.dp),
+                    .padding(top = 10.dp, bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (confirmDelete) {
-                    TextButton(
+                    GlassQuietButton(
+                        text = "取消",
                         onClick = { confirmDelete = false },
                         modifier = Modifier.weight(1f)
-                    ) {
-                        Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    OutlinedButton(
+                    )
+                    GlassTonalButton(
+                        text = "确认删除",
+                        destructive = true,
                         onClick = { onDelete(initialTask!!) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("确认删除", color = MaterialTheme.colorScheme.error)
-                    }
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
                 } else {
                     if (!isExistingTask) {
                         // 新建待办：没改动时**没有「取消」的意义** —— 右边那个
                         // 「关闭」做的就是同一件事，两个都摆着只会让人犹豫按哪个。
                         if (hasChanges) {
-                            TextButton(onClick = onDismiss) {
-                                Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    } else {
-                        TextButton(onClick = { confirmDelete = true }) {
-                            Text("删除", color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                    Spacer(modifier = Modifier.weight(1f))
-                    if (hasChanges) {
-                        Button(
-                            onClick = saveDraft,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary
-                            ),
-                            modifier = Modifier.testTag("save_task_button")
-                        ) {
-                            Text(
-                                text = if (!isExistingTask) "保存待办" else "保存",
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimary
+                            GlassQuietButton(
+                                text = "取消",
+                                onClick = onDismiss
                             )
                         }
                     } else {
+                        GlassQuietButton(
+                            text = "删除",
+                            color = AlertRedText,
+                            onClick = { confirmDelete = true }
+                        )
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (hasChanges) {
+                        GlassPrimaryButton(
+                            text = if (!isExistingTask) "保存待办" else "保存",
+                            onClick = saveDraft,
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
+                            testTag = "save_task_button"
+                        )
+                    } else {
                         // 没改动：主按钮让位给「关闭」。
-                        // 它是**描边**而不是实心绿 —— 此刻没有任何东西要提交，
-                        // 摆一个主按钮在那儿只会让人以为要点它一下。
-                        OutlinedButton(
+                        GlassTonalButton(
+                            text = "关闭",
                             onClick = onDismiss,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("close_task_button")
-                        ) {
-                            Text("关闭", color = MaterialTheme.colorScheme.onSurface)
-                        }
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
+                            testTag = "close_task_button"
+                        )
                     }
                 }
             }
@@ -694,23 +712,39 @@ fun TaskEditorSheet(
                 )
             }.timeInMillis
         )
+        val datePickerColors = DatePickerDefaults.colors(
+            containerColor = Color(0xFFFAFBFC),
+            selectedDayContainerColor = LimeGreenPrimary,
+            selectedDayContentColor = LimeGreenOnPrimary,
+            todayDateBorderColor = LimeGreenOnLight,
+            todayContentColor = LimeGreenOnLight
+        )
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
+            colors = DatePickerDefaults.colors(containerColor = Color(0xFFFAFBFC)),
             confirmButton = {
-                TextButton(onClick = {
-                    datePickerState.selectedDateMillis?.let { utcMillis ->
-                        val utc = Calendar.getInstance(UTC).apply { timeInMillis = utcMillis }
-                        dueMillis = AppZone.calendar(dueMillis).apply {
-                            set(Calendar.YEAR, utc.get(Calendar.YEAR))
-                            set(Calendar.MONTH, utc.get(Calendar.MONTH))
-                            set(Calendar.DAY_OF_MONTH, utc.get(Calendar.DAY_OF_MONTH))
-                        }.timeInMillis
+                GlassQuietButton(
+                    text = "确定",
+                    color = LimeGreenOnLight,
+                    fontWeight = FontWeight.Bold,
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { utcMillis ->
+                            val utc = Calendar.getInstance(UTC).apply { timeInMillis = utcMillis }
+                            dueMillis = AppZone.calendar(dueMillis).apply {
+                                set(Calendar.YEAR, utc.get(Calendar.YEAR))
+                                set(Calendar.MONTH, utc.get(Calendar.MONTH))
+                                set(Calendar.DAY_OF_MONTH, utc.get(Calendar.DAY_OF_MONTH))
+                            }.timeInMillis
+                        }
+                        showDatePicker = false
                     }
-                    showDatePicker = false
-                }) { Text("确定") }
+                )
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text("取消") }
+                GlassQuietButton(
+                    text = "取消",
+                    onClick = { showDatePicker = false }
+                )
             }
         ) {
             // 独立窗口拿不到 haze，做不了玻璃面，但遮罩得跟全 App 的弹层对齐：
@@ -719,7 +753,7 @@ fun TaskEditorSheet(
             // 独立窗口有自己的 Composition，主题里的缩放与安全区**传不进来**，
             // 所以这里自己套一遍（见 AdaptiveDialogContent 的注释）。
             AdaptiveDialogContent {
-                DatePicker(state = datePickerState)
+                DatePicker(state = datePickerState, colors = datePickerColors)
             }
         }
     }
@@ -776,20 +810,32 @@ fun TaskEditorSheet(
                                 .padding(top = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            TimePicker(state = timePickerState)
+                            TimePicker(
+                                state = timePickerState,
+                                colors = TimePickerDefaults.colors(
+                                    selectorColor = LimeGreenPrimary,
+                                    clockDialSelectedContentColor = LimeGreenOnPrimary,
+                                    timeSelectorSelectedContainerColor = LimeGreenPrimary.copy(alpha = 0.35f),
+                                    timeSelectorSelectedContentColor = LimeGreenOnPrimary,
+                                    timeSelectorUnselectedContainerColor = ChipSurfaceNeutral
+                                )
+                            )
                         }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 12.dp),
-                            horizontalArrangement = Arrangement.End,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TextButton(onClick = { showTimePicker = false }) {
-                                Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Spacer(modifier = Modifier.width(4.dp))
-                            TextButton(
+                            GlassQuietButton(
+                                text = "取消",
+                                onClick = { showTimePicker = false }
+                            )
+                            GlassQuietButton(
+                                text = "确定",
+                                color = LimeGreenOnLight,
+                                fontWeight = FontWeight.Bold,
                                 onClick = {
                                     dueMillis = AppZone.calendar(dueMillis).apply {
                                         set(Calendar.HOUR_OF_DAY, timePickerState.hour)
@@ -799,8 +845,8 @@ fun TaskEditorSheet(
                                     }.timeInMillis
                                     showTimePicker = false
                                 },
-                                modifier = Modifier.testTag("confirm_time_button")
-                            ) { Text("确定") }
+                                testTag = "confirm_time_button"
+                            )
                         }
                     }
                 }
@@ -840,6 +886,15 @@ private fun PlainTextInput(
     testTag: String? = null
 ) {
     var focused by remember { mutableStateOf(false) }
+    val underlineColor by animateColorAsState(
+        targetValue = when {
+            focused -> LimeGreenOnLight.copy(alpha = 0.40f)
+            restingUnderline -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(durationMillis = 150),
+        label = "plain_input_underline"
+    )
     Column(modifier = modifier) {
         BasicTextField(
             value = value,
@@ -847,7 +902,7 @@ private fun PlainTextInput(
             textStyle = textStyle,
             singleLine = singleLine,
             maxLines = if (singleLine) 1 else maxLines,
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            cursorBrush = SolidColor(LimeGreenOnLight),
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions,
             modifier = Modifier
@@ -874,13 +929,7 @@ private fun PlainTextInput(
                     .fillMaxWidth()
                     .padding(top = 2.dp)
                     .height(1.dp)
-                    .background(
-                        if (focused) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                        }
-                    )
+                    .background(underlineColor)
             )
         }
     }
@@ -922,36 +971,21 @@ private fun EditorRow(
 }
 
 @Composable
-private fun HairLine() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(1.dp)
-            .background(MaterialTheme.colorScheme.outlineVariant)
-    )
-}
-
-/**
- * 类型行里的一颗 chip。选中 = 主题绿平涂 + 深墨字，与筛选 chip 同一套语言。
- *
- * 单独抽出来而不是复用 `SelectableChip`（在 `ChecklistScreen` 里）：
- * 那个的字号是给筛选行的，弹层里一行塞着更多东西，字得小一档。
- */
-@Composable
 private fun TypeChoiceChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    accentDotColor: Color? = null,
+    subtle: Boolean = false,
     testTag: String? = null
 ) {
-    FilterChip(
+    GlassChoiceChip(
+        label = label,
         selected = selected,
         onClick = onClick,
-        label = { Text(label, fontSize = 11.sp) },
-        shape = RoundedCornerShape(10.dp),
-        colors = micaChipColors(),
-        border = micaChipBorder(selected),
-        modifier = if (testTag != null) Modifier.testTag(testTag) else Modifier
+        accentDotColor = accentDotColor,
+        subtle = subtle,
+        testTag = testTag
     )
 }
 
@@ -1006,6 +1040,19 @@ private fun CourseWheelPicker(
         if (settledIndex != selectedIndex) onSelected(settledIndex)
     }
 
+    // 滚动中正中间每换一项轻点一下：滚筒有了「一格一格」的段落感。
+    // 只在滚动进行中才点，程序把滚筒拨到选中项（初次定位、外部改选中）不出声。
+    val haptics = rememberMiuHaptics()
+    LaunchedEffect(listState, itemHeightPx) {
+        snapshotFlow {
+            listState.firstVisibleItemIndex +
+                (listState.firstVisibleItemScrollOffset / itemHeightPx).roundToInt()
+        }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect { if (listState.isScrollInProgress) haptics.tick() }
+    }
+
     // 外部改了选中项（比如从别的入口进来、或刚 tap 某一项）要把滚筒拨过去。
     // contentPadding 上下各留一个 itemHeight，视口 3 高，所以 scrollToItem(i) 之后
     // 第 i 项的行中心正好落在高亮带上，不需要再补偏移。
@@ -1023,16 +1070,17 @@ private fun CourseWheelPicker(
             .padding(top = 4.dp)
             .height(itemHeight * visibleCount)
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .background(Color.Black.copy(alpha = 0.035f))
     ) {
         // 中间那条高亮带压在列表底下，靠 contentPadding 露出中间正好一项
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
                 .fillMaxWidth()
+                .padding(horizontal = 6.dp)
                 .height(itemHeight)
                 .clip(RoundedCornerShape(10.dp))
-                .background(ChipSurfaceNeutral)
+                .background(Color.White.copy(alpha = 0.88f))
         )
 
         LazyColumn(
@@ -1096,16 +1144,16 @@ private fun PickerSegment(text: String, modifier: Modifier = Modifier, onClick: 
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(ChipSurfaceNeutral)
+            .background(OverlayPillInnerSurface)
             .clickable(onClick = onClick)
             // 左右留白压到 6.dp：极端字号下这一行要塞「标签 + 开关 + 日期 + 时间」，
             // 12.dp 的留白正好把「10月27日」挤掉一个「日」字。
-            .padding(horizontal = 6.dp, vertical = 10.dp),
+            .padding(horizontal = 6.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
-            fontSize = 14.sp,
+            fontSize = 13.5.sp,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1

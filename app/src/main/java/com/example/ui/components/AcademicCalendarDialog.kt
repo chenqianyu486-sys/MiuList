@@ -57,6 +57,7 @@ import com.example.data.timetable.PeriodDraft
 import com.example.data.timetable.PeriodTable
 import com.example.data.timetable.resizePeriodDrafts
 import com.example.data.timetable.toDrafts
+import com.example.ui.theme.LimeGreenOnLight
 import com.example.ui.theme.LocalEffectiveFontScale
 
 /**
@@ -344,7 +345,7 @@ fun AcademicCalendarDialog(
                                 text = "发现新版 ${np.versionLabel ?: "（无版本号）"}",
                                 style = MaterialTheme.typography.bodySmall
                                     .copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.primary
+                                color = LimeGreenOnLight
                             )
                             OutlinedButton(
                                 onClick = onPreviewDiff,
@@ -412,7 +413,7 @@ fun AcademicCalendarDialog(
                     Text(
                         text = it,
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.primary
+                        color = LimeGreenOnLight
                     )
                 }
                 if (startDay != null && endDay != null && startDay > endDay) {

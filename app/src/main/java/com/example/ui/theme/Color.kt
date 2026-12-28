@@ -2,6 +2,21 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import java.util.concurrent.ConcurrentHashMap
+
+private const val COLOR_CACHE_MAX_SIZE = 256
+private val accentBarCache = ConcurrentHashMap<ULong, Color>()
+private val cardTintCache = ConcurrentHashMap<Pair<ULong, Int>, Color>()
+private val pushAwayCache = ConcurrentHashMap<Triple<ULong, ULong, Int>, Color>()
+private val deepenWhiteCache = ConcurrentHashMap<Triple<ULong, Int, Int>, Color>()
+
+private fun <K, V> ConcurrentHashMap<K, V>.cached(key: K, compute: () -> V): V {
+    get(key)?.let { return it }
+    val computed = compute()
+    if (size >= COLOR_CACHE_MAX_SIZE) clear()
+    putIfAbsent(key, computed)
+    return computed
+}
 
 // =========================================================================
 // MiuList Natural Refreshing Palette
@@ -300,15 +315,16 @@ private fun hueDegreesOf(color: Color): Float? {
  * 又不能深到把整张卡的注意力都拉走。实测冷色相 1.85~2.09:1，
  * 暖色相因为抬亮只到 1.48~1.62:1——**这条下限是刻意分色的**，理由见 [ACCENT_BAR_L_WARM]。
  */
-fun accentBarColor(courseColor: Color): Color {
-    val hueDeg = hueDegreesOf(courseColor) ?: return courseColor
-    val lift = warmLift(hueDeg)
-    return oklchToColor(
-        ACCENT_BAR_L + lift * (ACCENT_BAR_L_WARM - ACCENT_BAR_L),
-        ACCENT_BAR_C,
-        Math.toRadians(hueDeg.toDouble()).toFloat()
-    )
-}
+fun accentBarColor(courseColor: Color): Color =
+    accentBarCache.cached(courseColor.value) {
+        val hueDeg = hueDegreesOf(courseColor) ?: return@cached courseColor
+        val lift = warmLift(hueDeg)
+        oklchToColor(
+            ACCENT_BAR_L + lift * (ACCENT_BAR_L_WARM - ACCENT_BAR_L),
+            ACCENT_BAR_C,
+            Math.toRadians(hueDeg.toDouble()).toFloat()
+        )
+    }
 
 /**
  * 课程色叠到卡片上时要用的那一支**实色**。
@@ -320,23 +336,20 @@ fun accentBarColor(courseColor: Color): Color {
  */
 fun cardTint(courseColor: Color, alpha: Float): Color {
     val a = alpha.coerceIn(0.02f, 1f)
-    val hueDeg = hueDegreesOf(courseColor) ?: return courseColor
-    // 近中性色原样叠，理由见 [NEUTRAL_CHROMA]。
+    val key = courseColor.value to (a * 1000f).toInt()
+    return cardTintCache.cached(key) {
+        val hueDeg = hueDegreesOf(courseColor) ?: return@cached courseColor
+        val back = oklab(CardTintBacking)
+        val backChroma = kotlin.math.hypot(back.a, back.b)
 
-    val back = oklab(CardTintBacking)
-    val backChroma = kotlin.math.hypot(back.a, back.b)
+        val lift = warmLift(hueDeg)
+        val targetL = CARD_TARGET_L + lift * CARD_WARM_LIFT
+        val targetC = (CARD_TARGET_C - lift * CARD_WARM_C_DROP).coerceAtLeast(0f)
 
-    // 暖色相（橙/黄）补偿：卡面已经够浅，所以只抬一小档明度、并减一点彩度。
-    // 减彩度就是用户说的「加多一点白」——黄是八支里最艳的一支
-    // （原色 C 0.166，而红 0.103、蓝 0.096），同样的彩度目标落在黄色相上
-    // 出来的 `#EAE0A7` 是米卡其，不是奶油黄。冷色相不受影响。
-    val lift = warmLift(hueDeg)
-    val targetL = CARD_TARGET_L + lift * CARD_WARM_LIFT
-    val targetC = (CARD_TARGET_C - lift * CARD_WARM_C_DROP).coerceAtLeast(0f)
-
-    val needL = ((targetL - (1f - a) * back.l) / a).coerceIn(0f, 1f)
-    val needC = ((targetC - (1f - a) * backChroma) / a).coerceAtLeast(0f)
-    return oklchToColor(needL, needC, Math.toRadians(hueDeg.toDouble()).toFloat())
+        val needL = ((targetL - (1f - a) * back.l) / a).coerceIn(0f, 1f)
+        val needC = ((targetC - (1f - a) * backChroma) / a).coerceAtLeast(0f)
+        oklchToColor(needL, needC, Math.toRadians(hueDeg.toDouble()).toFloat())
+    }
 }
 
 /**
@@ -589,22 +602,18 @@ val CourseKhakiMetaOnIdle = Color(0xFF565A4C)
  * 二分的理由和 [deepEnoughForWhite] 一样：取刚好够用的那一档，不多提亮。
  * 本来就达标的颜色原样返回，所以 8 支粉彩里大多数根本不受影响。
  */
-fun pushAwayFrom(bg: Color, fg: Color, target: Float = 4.5f): Color {
-    if (contrastRatio(bg, fg) >= target) return bg
-    // 注意 [overWhite] 的 alpha 语义是「保留原色的比例」：1 = 原色，0 = 纯白。
-    // 所以二分的不变式是 lo=不满足（原色那端）、hi=满足（白那端），
-    // 收敛出的是**还能保住最多原色**的 alpha。这里两个界的方向写反过一次，
-    // 结果直接收敛到 0，无待办的格子整片渲成纯白、和页面底完全同色，
-    // 肉眼只看到「卡片没了」，不采像素根本发现不了。
-    var lo = 1f // overWhite(bg, 1) = 原色，不满足
-    var hi = 0f // overWhite(bg, 0) = 全白，满足
-    repeat(20) {
-        val mid = (lo + hi) / 2f
-        val candidate = overWhite(bg, mid)
-        if (contrastRatio(candidate, fg) >= target) hi = mid else lo = mid
+fun pushAwayFrom(bg: Color, fg: Color, target: Float = 4.5f): Color =
+    pushAwayCache.cached(Triple(bg.value, fg.value, (target * 100f).toInt())) {
+        if (contrastRatio(bg, fg) >= target) return@cached bg
+        var lo = 1f // overWhite(bg, 1) = 原色，不满足
+        var hi = 0f // overWhite(bg, 0) = 全白，满足
+        repeat(20) {
+            val mid = (lo + hi) / 2f
+            val candidate = overWhite(bg, mid)
+            if (contrastRatio(candidate, fg) >= target) hi = mid else lo = mid
+        }
+        overWhite(bg, hi)
     }
-    return overWhite(bg, hi)
-}
 
 /**
  * 把课程色压到「白字能站得住」的深度。
@@ -643,10 +652,11 @@ fun deepEnoughForWhite(
     color: Color,
     target: Float = 3.8f,
     satBoost: Float = 1.45f
-): Color {
+): Color = deepenWhiteCache.cached(
+    Triple(color.value, (target * 100f).toInt(), (satBoost * 100f).toInt())
+) {
     val effectiveTarget = warmHueTargetAdjust(color, target)
-    if (contrastRatio(color, CourseCellOnPending) >= effectiveTarget) return color
-    // lo = 仍满足对比度的最亮比例，hi = 已不满足的比例
+    if (contrastRatio(color, CourseCellOnPending) >= effectiveTarget) return@cached color
     var lo = 0.04f
     var hi = 1.0f
     repeat(20) {
@@ -654,7 +664,7 @@ fun deepEnoughForWhite(
         val candidate = deepenCourse(color, lightnessScale = mid, satBoost = satBoost)
         if (contrastRatio(candidate, CourseCellOnPending) >= effectiveTarget) lo = mid else hi = mid
     }
-    return deepenCourse(color, lightnessScale = lo, satBoost = satBoost)
+    deepenCourse(color, lightnessScale = lo, satBoost = satBoost)
 }
 
 /**

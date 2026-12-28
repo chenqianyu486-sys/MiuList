@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">MiuList</string>
+    <string name="shortcut_new_task_short">新建待办</string>
+    <string name="shortcut_new_task_long">快速新建一条待办</string>
+    <string name="shortcut_schedule_short">查看课表</string>
+    <string name="shortcut_schedule_long">打开本周课程表</string>
+    <string name="shortcut_search_short">搜索待办</string>
+    <string name="shortcut_search_long">打开清单并搜索待办</string>
 </resources>

@@ -9,13 +9,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,12 +62,17 @@ fun QuickZjuLoginDialog(
                 )
                 Spacer(modifier = Modifier.height(14.dp))
 
-                OutlinedTextField(
+                GlassTextField(
                     value = studentId,
                     onValueChange = { studentId = it },
-                    label = { Text("学号") },
+                    label = "学号",
+                    placeholder = "输入学号",
                     leadingIcon = {
-                        Icon(imageVector = Icons.Outlined.Person, contentDescription = null)
+                        Icon(
+                            imageVector = Icons.Outlined.Person,
+                            contentDescription = null,
+                            tint = TextMuted
+                        )
                     },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
@@ -81,18 +82,22 @@ fun QuickZjuLoginDialog(
                         autoCorrectEnabled = false,
                         capitalization = KeyboardCapitalization.None
                     ),
-                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                OutlinedTextField(
+                GlassTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("统一身份认证密码") },
+                    label = "统一身份认证密码",
+                    placeholder = "输入密码",
                     leadingIcon = {
-                        Icon(imageVector = Icons.Outlined.Lock, contentDescription = null)
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = TextMuted
+                        )
                     },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
@@ -103,31 +108,26 @@ fun QuickZjuLoginDialog(
                         autoCorrectEnabled = false,
                         capitalization = KeyboardCapitalization.None
                     ),
-                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         },
         confirmButton = {
-            Button(
+            GlassPrimaryButton(
+                text = "保存并同步",
                 onClick = {
                     if (studentId.isNotBlank() && password.isNotBlank()) {
                         onConfirm(studentId.trim(), password.trim())
                     }
                 },
-                enabled = studentId.isNotBlank() && password.isNotBlank(),
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Text("保存并同步")
-            }
+                enabled = studentId.isNotBlank() && password.isNotBlank()
+            )
         },
         dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Text("取消")
-            }
+            GlassQuietButton(
+                text = "取消",
+                onClick = onDismiss
+            )
         }
     )
 }

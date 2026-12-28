@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import com.example.ui.theme.LimeGreenOnLight
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,12 +20,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -119,7 +117,13 @@ fun WebSyncDialog(
 
     GlassOverlayHost(
         onDismissRequest = onDismiss,
-        title = { Text("网页同步", style = MaterialTheme.typography.titleMedium) },
+        title = {
+            Text(
+                "网页同步",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -186,7 +190,7 @@ fun WebSyncDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                    .background(OverlaySurfaceLight)
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -198,23 +202,16 @@ fun WebSyncDialog(
                                 )
                             }
                             Spacer(Modifier.height(8.dp))
-                            Button(
+                            GlassPrimaryButton(
+                                text = if (copied) "已复制" else "复制连接链接",
+                                leadingIcon = Icons.Outlined.ContentCopy,
                                 onClick = {
                                     clipboard.setText(AnnotatedString(url))
                                     copied = true
                                 },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("web_sync_copy_link"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ContentCopy,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(if (copied) "已复制" else "复制连接链接")
-                            }
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "web_sync_copy_link"
+                            )
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 "在电脑上打开 MiuList 网页端，把链接粘贴到「手机地址」；电脑发出请求后，这里会出现确认卡。",
@@ -239,7 +236,7 @@ fun WebSyncDialog(
                                     Text(
                                         text = address,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = LimeGreenOnLight,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier
@@ -264,7 +261,7 @@ fun WebSyncDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                .background(OverlaySurfaceLight)
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -283,15 +280,15 @@ fun WebSyncDialog(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            OutlinedButton(
+                            GlassTonalButton(
+                                text = "移除",
+                                destructive = true,
                                 onClick = { onRevoke(device.deviceId) },
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
                                     horizontal = 12.dp,
-                                    vertical = 0.dp,
+                                    vertical = 6.dp,
                                 ),
-                            ) {
-                                Text("移除", style = MaterialTheme.typography.labelMedium)
-                            }
+                            )
                         }
                         Spacer(Modifier.height(6.dp))
                     }
@@ -349,17 +346,15 @@ fun WebSyncDialog(
                 SectionLabel("同步密码")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Bottom,
                 ) {
-                    OutlinedTextField(
+                    GlassTextField(
                         value = passcodeInput,
-                        // **只收 4 位数字**：好敲好念。
-                        // 代价是 10⁴ 种 —— 拿到配对密钥的人能离线爆破它，
-                        // 它挡的是「旁边有人瞄到屏幕」，不是密码学第二因子。
                         onValueChange = { raw ->
                             passcodeInput = raw.filter { it.isDigit() }.take(4)
                         },
-                        label = { Text(if (hasPasscode) "已设置（留空则不改）" else "未设置（4 位数字）") },
+                        label = if (hasPasscode) "已设置（留空则不改）" else "未设置（4 位数字）",
+                        placeholder = "4 位数字",
                         singleLine = true,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                             keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword,
@@ -367,16 +362,15 @@ fun WebSyncDialog(
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(8.dp))
-                    OutlinedButton(
-                        onClick = { onSetPasscode(passcodeInput) },
+                    GlassTonalButton(
+                        text = "保存",
                         enabled = passcodeInput.isNotBlank(),
+                        onClick = { onSetPasscode(passcodeInput) },
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                            horizontal = 12.dp,
-                            vertical = 0.dp,
+                            horizontal = 14.dp,
+                            vertical = 10.dp,
                         ),
-                    ) {
-                        Text("保存", style = MaterialTheme.typography.labelMedium)
-                    }
+                    )
                 }
                 if (hasPasscode) {
                     Spacer(Modifier.height(6.dp))
@@ -389,13 +383,11 @@ fun WebSyncDialog(
             }
         },
         confirmButton = {
-            Button(
+            GlassPrimaryButton(
+                text = "完成",
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(),
-                modifier = Modifier.testTag("web_sync_done"),
-            ) {
-                Text("完成")
-            }
+                testTag = "web_sync_done"
+            )
         },
     )
 }
@@ -522,24 +514,16 @@ private fun PendingPairingCard(
 
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+            GlassPrimaryButton(
+                text = "允许",
                 onClick = { onApprove(pending.requestId) },
-                modifier = Modifier.testTag("web_sync_approve$tagSuffix"),
-            ) {
-                Text("允许")
-            }
-            // 「拒绝」是次要动作，但它**必须看得清** ——
-            // 默认的 OutlinedButton 用主题绿写字，落在浅绿卡片上几乎读不出来。
-            // 这里换成次级墨色，对比度够了才谈得上「用户看清了再决定」。
-            OutlinedButton(
+                testTag = "web_sync_approve$tagSuffix"
+            )
+            GlassTonalButton(
+                text = "拒绝",
                 onClick = { onDeny(pending.requestId) },
-                modifier = Modifier.testTag("web_sync_deny$tagSuffix"),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-            ) {
-                Text("拒绝")
-            }
+                testTag = "web_sync_deny$tagSuffix"
+            )
         }
     }
 }
@@ -559,7 +543,7 @@ private fun TimeCard(label: String, value: String, modifier: Modifier = Modifier
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+            .background(OverlaySurfaceLight)
             .padding(horizontal = 12.dp, vertical = 9.dp),
     ) {
         Text(
@@ -580,28 +564,20 @@ private fun TimeCard(label: String, value: String, modifier: Modifier = Modifier
 /** 一个同步方向。 */
 @Composable
 private fun DirectionButton(title: String, desc: String, onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        // **内容色改成 onSurface**：OutlinedButton 默认用 primary，
-        // 三个按钮的标题全变成链接绿 —— 读起来像「点了会跳走」，
-        // 而它们其实是三个并列的动作。
-        colors = ButtonDefaults.outlinedButtonColors(
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            horizontal = 14.dp,
-            vertical = 10.dp,
-        ),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(OverlaySurfaceLight)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            Text(
-                desc,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+        Text(
+            desc,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

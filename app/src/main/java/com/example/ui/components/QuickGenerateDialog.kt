@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,19 +10,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
@@ -71,28 +64,11 @@ fun QuickGenerateDialog(
     GlassOverlayHost(
         onDismissRequest = onDismiss,
         title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(androidx.compose.foundation.shape.CircleShape)
-                        .background(MaterialTheme.colorScheme.secondaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "生成本周待办",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
+            Text(
+                text = "生成本周待办",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -143,15 +119,10 @@ fun QuickGenerateDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isChecked) TeaColorBase.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface)
-                                    .border(
-                                        1.dp,
-                                        if (isChecked) TeaOnColor.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline,
-                                        RoundedCornerShape(12.dp)
-                                    )
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isChecked) OverlaySurfaceLight else OverlaySurfaceSubtle)
                                     .clickable { checkedMap[task] = !isChecked }
-                                    .padding(12.dp),
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Checkbox(
@@ -162,7 +133,7 @@ fun QuickGenerateDialog(
                                     )
                                 )
 
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
 
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(
@@ -171,27 +142,10 @@ fun QuickGenerateDialog(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                // 课程名长的时候**让课程名让位**：
-                                                // 它可以被省略号截短，但类别徽标
-                                                // （「课后作业」）不能被挤 —— 挤成竖排之后
-                                                // 四个字只剩一条竖线，谁都认不出是哪一类。
-                                                //
-                                                // weight(1f, fill = false)：不 weight 的兄弟节点
-                                                // （徽标）先按自己的固有宽度量，课程名拿剩下的。
                                                 .weight(1f, fill = false)
-                                                .background(if (isGreen) TeaColor else MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(6.dp))
-                                                // 绿色系不描边：白边压在浅色玻璃面上只会比面更亮。
-                                                // 非绿色系保留课程色的那道边（那是课程身份，不是玻璃边）。
-                                                .then(
-                                                    if (isGreen) {
-                                                        Modifier
-                                                    } else {
-                                                        Modifier.border(
-                                                            0.5.dp,
-                                                            courseColor.copy(alpha = 0.45f),
-                                                            RoundedCornerShape(6.dp)
-                                                        )
-                                                    }
+                                                .background(
+                                                    if (isGreen) TeaColor else courseColor.copy(alpha = 0.22f),
+                                                    RoundedCornerShape(6.dp)
                                                 )
                                                 .padding(horizontal = 7.dp, vertical = 2.dp)
                                         ) {
@@ -246,34 +200,21 @@ fun QuickGenerateDialog(
             }
         },
         confirmButton = {
-            // 勾选数要在**组合期**算：复选框每动一次，这个 Button 会重组合，
-            // 按钮上的数字跟着走（原来数字也是这么活的，只是外层多绕了一层）。
             val selectedCount = candidateTasks.count { checkedMap[it] == true }
-            Button(
+            GlassPrimaryButton(
+                text = "添加 $selectedCount 条",
+                enabled = selectedCount > 0,
                 onClick = {
                     onConfirm(candidateTasks.filter { checkedMap[it] == true })
                 },
-                // 全取消时**禁用**：按钮上写着「添加 0 条」，点了什么也不会发生，
-                // 那还不如不让点。
-                enabled = selectedCount > 0,
-                shape = RoundedCornerShape(10.dp),
-                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                modifier = Modifier.testTag("confirm_auto_generate_button")
-            ) {
-                Text(
-                    text = "添加 $selectedCount 条",
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimary
-                )
-            }
+                testTag = "confirm_auto_generate_button"
+            )
         },
         dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            GlassQuietButton(
+                text = "取消",
+                onClick = onDismiss
+            )
         }
     )
 }

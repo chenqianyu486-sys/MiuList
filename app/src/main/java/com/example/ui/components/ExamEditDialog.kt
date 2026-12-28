@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -14,12 +13,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.data.model.ExamEntry
-import com.example.data.model.ExamKind
 import com.example.ui.theme.TextSecondary
 
 /**
@@ -66,7 +62,7 @@ fun ExamEditDialog(
             ) {
                 Text(
                     text = entry.courseName,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f, fill = false)
                 )
@@ -81,46 +77,44 @@ fun ExamEditDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedTextField(
+                GlassTextField(
                     value = classroom,
                     onValueChange = { classroom = it },
-                    label = { Text("考场") },
-                    placeholder = { Text("如：紫金港东2-201") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("exam_classroom_input"),
-                    singleLine = true
+                    label = "考场",
+                    placeholder = "如：紫金港东2-201",
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    testTag = "exam_classroom_input"
                 )
-                OutlinedTextField(
+                GlassTextField(
                     value = seat,
                     onValueChange = { seat = it },
-                    label = { Text("座位号") },
-                    placeholder = { Text("如：12-3-15") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("exam_seat_input"),
-                    singleLine = true
+                    label = "座位号",
+                    placeholder = "如：12-3-15",
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    testTag = "exam_seat_input"
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
+                    GlassTextField(
                         value = startText,
                         onValueChange = { startText = it },
-                        label = { Text("开始") },
+                        label = "开始",
+                        placeholder = "08:00",
                         isError = startText.isNotBlank() && startMinute == null,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("exam_start_input"),
-                        singleLine = true
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        testTag = "exam_start_input"
                     )
-                    OutlinedTextField(
+                    GlassTextField(
                         value = endText,
                         onValueChange = { endText = it },
-                        label = { Text("结束") },
+                        label = "结束",
+                        placeholder = "10:00",
                         isError = endText.isNotBlank() && endMinute == null,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("exam_end_input"),
-                        singleLine = true
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        testTag = "exam_end_input"
                     )
                 }
                 if (!timeValid) {
@@ -139,7 +133,7 @@ fun ExamEditDialog(
             }
         },
         confirmButton = {
-            GlassActionButton(
+            GlassPrimaryButton(
                 text = "保存",
                 enabled = timeValid,
                 onClick = {
@@ -154,28 +148,11 @@ fun ExamEditDialog(
             )
         },
         dismissButton = {
-            GlassActionButton(
+            GlassQuietButton(
                 text = "取消",
                 onClick = onDismiss,
                 testTag = "exam_cancel_button"
             )
         }
     )
-}
-
-/** 弹层按钮：与项目里其它玻璃弹层一致。 */
-@Composable
-private fun GlassActionButton(
-    text: String,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    testTag: String? = null
-) {
-    androidx.compose.material3.TextButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = if (testTag != null) Modifier.testTag(testTag) else Modifier
-    ) {
-        Text(text, fontSize = 13.sp)
-    }
 }

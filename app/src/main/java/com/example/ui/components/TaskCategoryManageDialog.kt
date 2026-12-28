@@ -18,10 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,7 +30,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -41,7 +38,7 @@ import com.example.data.local.TaskEntity
 import com.example.data.model.CustomTaskType
 import com.example.data.model.TASK_TYPE_NONE
 import com.example.data.model.TaskType
-import com.example.ui.theme.ChipSurfaceNeutral
+import com.example.ui.theme.LimeGreenOnLight
 import com.example.ui.theme.TextSecondary
 
 /**
@@ -99,31 +96,11 @@ fun TaskCategoryManageDialog(
         // 语义节点指向的是「点一下就关弹窗」的那一层，测试根本点不到内容。
         panelModifier = Modifier.testTag("task_category_manage_dialog"),
         title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Category,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "待办分类管理",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
+            Text(
+                text = "待办分类管理",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
         },
         text = {
             Column(
@@ -137,7 +114,7 @@ fun TaskCategoryManageDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        .background(OverlaySurfaceSubtle)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -168,7 +145,7 @@ fun TaskCategoryManageDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(ChipSurfaceNeutral)
+                                .background(OverlaySurfaceLight)
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -225,12 +202,13 @@ fun TaskCategoryManageDialog(
                         )
                         TextButton(
                             onClick = onOpenNewTypeDialog,
+                            colors = ButtonDefaults.textButtonColors(contentColor = LimeGreenOnLight),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             modifier = Modifier.testTag("add_custom_type_in_manage_dialog")
                         ) {
                             Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("新建分类", fontSize = 12.sp)
+                            Text("新建分类", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
 
@@ -239,7 +217,7 @@ fun TaskCategoryManageDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(ChipSurfaceNeutral)
+                                .background(OverlaySurfaceSubtle)
                                 .padding(vertical = 18.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -256,7 +234,7 @@ fun TaskCategoryManageDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(ChipSurfaceNeutral)
+                                    .background(OverlaySurfaceLight)
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -306,18 +284,11 @@ fun TaskCategoryManageDialog(
             }
         },
         confirmButton = {
-            Button(
+            GlassPrimaryButton(
+                text = "完成",
                 onClick = onDismiss,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                modifier = Modifier.testTag("close_category_manage_dialog_button")
-            ) {
-                Text(
-                    text = "完成",
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimary
-                )
-            }
+                testTag = "close_category_manage_dialog_button"
+            )
         }
     )
 }

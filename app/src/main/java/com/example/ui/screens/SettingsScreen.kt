@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -25,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -79,8 +79,14 @@ import com.example.data.source.weather.AqiStandard
 import com.example.ui.components.CompactSwitch
 import com.example.ui.components.islandBottomInset
 import com.example.ui.theme.CardBlockGap
+import com.example.ui.theme.LimeGreenOnLight
 import com.example.ui.theme.LimeGreenTileFaint
+import com.example.ui.theme.expandedTouchTarget
+import com.example.ui.theme.LocalGlassHazeState
 import com.example.ui.theme.PageHInset
+import com.example.ui.theme.ScrollEdgeFade
+import com.example.ui.theme.rememberScrollEdgeFadeSource
+import com.example.ui.theme.scrollEdgeSource
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.measureTextHeight
 import com.example.ui.theme.measureTextSize
@@ -144,333 +150,349 @@ fun SettingsScreen(
     isCheckingAppUpdate: Boolean = false,
     /** 手动检查有没有新版本。 */
     onCheckAppUpdate: () -> Unit = {},
+    /** 统一走 SnackbarHost 提示，避免原生 Toast 风格割裂。 */
+    onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            // 加了一项 AQI 标准之后这一页变长了；测试要能滚到屏幕外的卡片，
-            // 不能靠“默认窗口里刚好露出来”这种脆弱的假设。
-            .testTag("settings_list")
-            .padding(horizontal = PageHInset),
-        verticalArrangement = Arrangement.spacedBy(CardBlockGap),
-        // 底部给浮岛导航留出收尾空间，内容本身仍会滚到岛底下被毛玻璃糊住
-        contentPadding = PaddingValues(bottom = islandBottomInset())
-    ) {
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-        }
+    val listState = rememberLazyListState()
 
-        item {
-            SettingsToggleCard(
-                icon = Icons.Outlined.CheckCircle,
-                title = "待办完成确认",
-                checked = taskCompleteConfirmEnabled,
-                onCheckedChange = onTaskCompleteConfirmChange,
-                testTag = "settings_task_complete_confirm_switch"
-            )
-        }
+    Box(modifier = modifier.fillMaxSize()) {
+        val hazeState = LocalGlassHazeState.current
+        val edgeSource = rememberScrollEdgeFadeSource()
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .scrollEdgeSource(edgeSource, hazeState)
+                // 加了一项 AQI 标准之后这一页变长了；测试要能滚到屏幕外的卡片，
+                // 不能靠“默认窗口里刚好露出来”这种脆弱的假设。
+                .testTag("settings_list")
+                .padding(horizontal = PageHInset),
+            verticalArrangement = Arrangement.spacedBy(CardBlockGap),
+            // 底部给浮岛导航留出收尾空间，内容本身仍会滚到岛底下被毛玻璃糊住
+            contentPadding = PaddingValues(bottom = islandBottomInset())
+        ) {
+            item {
+                Spacer(modifier = Modifier.height(4.dp))
+            }
 
-        item {
-            // 两套 AQI 的**数值**不一样，不只是标签。天气块两套都用
-            // “空气 + 等级 + 数值”的自然文案 —— 哪一套正在用，由行尾那颗绿按钮说出来。
-            SettingsAqiCard(
-                icon = Icons.Outlined.Cloud,
-                title = "空气质量 AQI",
-                standard = aqiStandard,
-                onStandardChange = onAqiStandardChange
-            )
-        }
+            item {
+                SettingsToggleCard(
+                    icon = Icons.Outlined.CheckCircle,
+                    title = "待办完成确认",
+                    checked = taskCompleteConfirmEnabled,
+                    onCheckedChange = onTaskCompleteConfirmChange,
+                    testTag = "settings_task_complete_confirm_switch"
+                )
+            }
 
-        item {
-            // 提醒和「待办完成确认」一样属于每天都会碰到的偏好，所以排在数据类操作之前。
-            // 它本身是一项独立功能，不塞进别的卡片里当一行开关。
-            SettingsActionCard(
-                icon = Icons.Outlined.Notifications,
-                title = "通知提醒",
-                actionTestTag = "open_notification_settings_row",
-                onAction = onOpenNotificationDialog
-            )
-        }
+            item {
+                // 两套 AQI 的**数值**不一样，不只是标签。天气块两套都用
+                // “空气 + 等级 + 数值”的自然文案 —— 哪一套正在用，由行尾那颗绿按钮说出来。
+                SettingsAqiCard(
+                    icon = Icons.Outlined.Cloud,
+                    title = "空气质量 AQI",
+                    standard = aqiStandard,
+                    onStandardChange = onAqiStandardChange
+                )
+            }
 
-        item {
-            SettingsActionCard(
-                icon = Icons.Outlined.ImportExport,
-                title = "数据导入 / 导出",
-                actionTestTag = "open_transfer_row",
-                onAction = onOpenTransferDialog
-            )
-        }
+            item {
+                // 提醒和「待办完成确认」一样属于每天都会碰到的偏好，所以排在数据类操作之前。
+                // 它本身是一项独立功能，不塞进别的卡片里当一行开关。
+                SettingsActionCard(
+                    icon = Icons.Outlined.Notifications,
+                    title = "通知提醒",
+                    actionTestTag = "open_notification_settings_row",
+                    onAction = onOpenNotificationDialog
+                )
+            }
 
-        item {
-            SettingsActionCard(
-                icon = Icons.Outlined.Category,
-                title = "待办分类管理",
-                actionTestTag = "open_task_category_dialog_row",
-                onAction = onOpenCategoryManageDialog
-            )
-        }
+            item {
+                SettingsActionCard(
+                    icon = Icons.Outlined.ImportExport,
+                    title = "数据导入 / 导出",
+                    actionTestTag = "open_transfer_row",
+                    onAction = onOpenTransferDialog
+                )
+            }
 
-        item {
-            SettingsActionCard(
-                icon = Icons.Outlined.Wallpaper,
-                title = "自定义壁纸",
-                actionTestTag = "open_wallpaper_row",
-                onAction = onOpenWallpaperDialog
-            )
-        }
+            item {
+                SettingsActionCard(
+                    icon = Icons.Outlined.Category,
+                    title = "待办分类管理",
+                    actionTestTag = "open_task_category_dialog_row",
+                    onAction = onOpenCategoryManageDialog
+                )
+            }
 
-        item {
-            // 引导放在三张数据卡之后、关于之前：这一页的前三张都是
-            // 「不常动、动了要慎重」的数据操作，而引导是**看不懂的时候想找的事**，
-            // 排在它们后面才不打断那条主线。
-            // 空态时引导会自动弹一次，但用户没准错过了 —— 想重看就该有个入口。
-            SettingsActionCard(
-                icon = Icons.Outlined.Explore,
-                title = "使用引导",
-                actionTestTag = "open_onboarding_guide_row",
-                onAction = onOpenOnboardingGuide
-            )
-        }
+            item {
+                SettingsActionCard(
+                    icon = Icons.Outlined.Wallpaper,
+                    title = "自定义壁纸",
+                    actionTestTag = "open_wallpaper_row",
+                    onAction = onOpenWallpaperDialog
+                )
+            }
 
-        item {
-            // 「检查更新」排在引导之后、关于之前：
-            // 它是**偶尔才动一次**的动作，而「关于」那一块写着版本与许可，
-            // 两件事说的是同一片地方，放在一起好找。
-            //
-            // **只有手动**：App 不会自己去问有没有新版 —— 每次启动都欠一次网络请求，
-            // 而多数时候什么也不会发生。用户想知道的候点一下就好。
-            //
-            // 检查中的那一档，行尾那颗「>」让位给「检查中…」：这一行点不得，
-            // 但用户得知道它**正在**查 —— 按钮没了，状态提示得留下。
-            SettingsActionCard(
-                icon = Icons.Outlined.SystemUpdateAlt,
-                title = "检查更新",
-                actionTestTag = "open_check_update_row",
-                actionEnabled = !isCheckingAppUpdate,
-                statusText = if (isCheckingAppUpdate) "检查中…" else null,
-                onAction = onCheckAppUpdate
-            )
-        }
+            item {
+                // 引导放在三张数据卡之后、关于之前：这一页的前三张都是
+                // 「不常动、动了要慎重」的数据操作，而引导是**看不懂的时候想找的事**，
+                // 排在它们后面才不打断那条主线。
+                // 空态时引导会自动弹一次，但用户没准错过了 —— 想重看就该有个入口。
+                SettingsActionCard(
+                    icon = Icons.Outlined.Explore,
+                    title = "使用引导",
+                    actionTestTag = "open_onboarding_guide_row",
+                    onAction = onOpenOnboardingGuide
+                )
+            }
 
-        item {
-            val uriHandler = LocalUriHandler.current
-            val clipboardManager = LocalClipboardManager.current
-            val context = LocalContext.current
+            item {
+                // 「检查更新」排在引导之后、关于之前：
+                // 它是**偶尔才动一次**的动作，而「关于」那一块写着版本与许可，
+                // 两件事说的是同一片地方，放在一起好找。
+                //
+                // **只有手动**：App 不会自己去问有没有新版 —— 每次启动都欠一次网络请求，
+                // 而多数时候什么也不会发生。用户想知道的候点一下就好。
+                //
+                // 检查中的那一档，行尾那颗「>」让位给「检查中…」：这一行点不得，
+                // 但用户得知道它**正在**查 —— 按钮没了，状态提示得留下。
+                SettingsActionCard(
+                    icon = Icons.Outlined.SystemUpdateAlt,
+                    title = "检查更新",
+                    actionTestTag = "open_check_update_row",
+                    actionEnabled = !isCheckingAppUpdate,
+                    statusText = if (isCheckingAppUpdate) "检查中…" else null,
+                    onAction = onCheckAppUpdate
+                )
+            }
 
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .glassSurface(shape = RoundedCornerShape(18.dp))
-                        .padding(16.dp)
+            item {
+                val uriHandler = LocalUriHandler.current
+                val clipboardManager = LocalClipboardManager.current
+
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassSurface(shape = RoundedCornerShape(18.dp))
+                            .padding(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Code,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = LimeGreenOnLight
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "关于与开源仓库",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text(
+                                // 版本与许可放在一起：这两样都是「关于这个 App」的信息，
+                                // 用户报问题时也会照着它说版本号。
+                                text = if (appVersion.isBlank()) "GPL-3.0" else "v$appVersion · GPL-3.0",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = LimeGreenOnLight
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "基于课程表的自动化轻量作业待办软件，提供分类清单与日程表双重视图。以 GNU GPLv3 许可证开源，许可证继承自 Celechron。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        // GPLv3 第 5(d) 条要的「适当法律声明」是四件事：
+                        // 版权声明、**不提供任何担保**、可以按本许可传递本作品、以及到哪儿看许可证副本。
+                        // 以前这里只有「GPL-3.0」四个字和一个仓库链接 —— 担保与传递许可都没写，
+                        // 缺的那两条在分发出去的 APK 里是实打实的合规缺口。
+                        Text(
+                            text = "版权 © 2026 MiuList 贡献者；继承自 Celechron 的部分版权归其原作者所有。" +
+                                "您可以在同样条款下复制、修改与再分发本程序。" +
+                                "本程序不提供任何担保。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                .clickable {
+                                    try {
+                                        uriHandler.openUri(MIULIST_REPO_URL)
+                                    } catch (_: Exception) {}
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = MIULIST_REPO_URL,
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(MIULIST_REPO_URL))
+                                        onShowMessage("已复制仓库地址")
+                                    },
+                                    modifier = Modifier.size(28.dp).expandedTouchTarget(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ContentCopy,
+                                        contentDescription = "复制地址",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
+                                IconButton(
+                                    onClick = {
+                                        try {
+                                            uriHandler.openUri(MIULIST_REPO_URL)
+                                        } catch (_: Exception) {}
+                                    },
+                                    modifier = Modifier.size(28.dp).expandedTouchTarget(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                        contentDescription = "在浏览器中打开",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = LimeGreenOnLight
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                val uriHandler = LocalUriHandler.current
+
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassSurface(shape = RoundedCornerShape(18.dp))
+                            .padding(16.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Outlined.Code,
+                                imageVector = Icons.Outlined.Favorite,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = LimeGreenOnLight
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "关于与开源仓库",
+                                text = "致谢与鸣谢列表",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            // 版本与许可放在一起：这两样都是「关于这个 App」的信息，
-                            // 用户报问题时也会照着它说版本号。
-                            text = if (appVersion.isBlank()) "GPL-3.0" else "v$appVersion · GPL-3.0",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary
+                            text = "本项目在开发过程中参考并受益于以下优秀开源项目与服务，特向原作者及贡献者致敬：",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "基于课程表的自动化轻量作业待办软件，提供分类清单与日程表双重视图。以 GNU GPLv3 许可证开源，许可证继承自 Celechron。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    // GPLv3 第 5(d) 条要的「适当法律声明」是四件事：
-                    // 版权声明、**不提供任何担保**、可以按本许可传递本作品、以及到哪儿看许可证副本。
-                    // 以前这里只有「GPL-3.0」四个字和一个仓库链接 —— 担保与传递许可都没写，
-                    // 缺的那两条在分发出去的 APK 里是实打实的合规缺口。
-                    Text(
-                        text = "版权 © 2026 MiuList 贡献者；继承自 Celechron 的部分版权归其原作者所有。" +
-                            "您可以在同样条款下复制、修改与再分发本程序。" +
-                            "本程序不提供任何担保。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                            .clickable {
-                                try {
-                                    uriHandler.openUri(MIULIST_REPO_URL)
-                                } catch (_: Exception) {}
-                            }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = MIULIST_REPO_URL,
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = {
-                                    clipboardManager.setText(AnnotatedString(MIULIST_REPO_URL))
-                                    Toast.makeText(context, "已复制仓库地址", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ContentCopy,
-                                    contentDescription = "复制地址",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        AcknowledgementsList.forEachIndexed { index, ack ->
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                    thickness = 0.5.dp,
+                                    modifier = Modifier.padding(vertical = 8.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(4.dp))
-                            IconButton(
-                                onClick = {
-                                    try {
-                                        uriHandler.openUri(MIULIST_REPO_URL)
-                                    } catch (_: Exception) {}
-                                },
-                                modifier = Modifier.size(28.dp)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        try {
+                                            uriHandler.openUri(ack.url)
+                                        } catch (_: Exception) {}
+                                    }
+                                    .padding(vertical = 4.dp, horizontal = 2.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                    contentDescription = "在浏览器中打开",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            val uriHandler = LocalUriHandler.current
-
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .glassSurface(shape = RoundedCornerShape(18.dp))
-                        .padding(16.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.Favorite,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "致谢与鸣谢列表",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "本项目在开发过程中参考并受益于以下优秀开源项目与服务，特向原作者及贡献者致敬：",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    AcknowledgementsList.forEachIndexed { index, ack ->
-                        if (index > 0) {
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                                thickness = 0.5.dp,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                        }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    try {
-                                        uriHandler.openUri(ack.url)
-                                    } catch (_: Exception) {}
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = ack.project,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = LimeGreenOnLight
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                        contentDescription = "打开项目地址",
+                                        modifier = Modifier.size(14.dp),
+                                        tint = LimeGreenOnLight.copy(alpha = 0.8f)
+                                    )
                                 }
-                                .padding(vertical = 4.dp, horizontal = 2.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = ack.project,
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = MaterialTheme.colorScheme.primary
+                                    text = "贡献者：" + ack.contributors,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                    contentDescription = "打开项目地址",
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = ack.note,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
                                 )
                             }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "贡献者：" + ack.contributors,
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = ack.note,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
                         }
                     }
                 }
             }
+
+            item {
+                Spacer(modifier = Modifier.height(30.dp))
+            }
         }
 
-        item {
-            Spacer(modifier = Modifier.height(30.dp))
-        }
+        // 滚过之后，设置卡片在顶栏下缘化开；回到顶部收干净。
+        ScrollEdgeFade(
+            listState = listState,
+            source = edgeSource,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
     }
 }
 

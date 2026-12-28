@@ -29,6 +29,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,8 +43,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.testTag
@@ -63,12 +63,15 @@ import com.example.ui.theme.NestedFaceAlpha
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.accentOnCourse
 import com.example.ui.theme.cardTint
+import com.example.ui.theme.expandedTouchTarget
 import com.example.data.calendar.AppZone
 import com.example.ui.theme.glassSurface
 import com.example.ui.theme.readableOn
+import com.example.ui.theme.rememberMiuHaptics
 import com.example.ui.theme.scaledWithText
 import kotlinx.coroutines.delay
 import java.util.Calendar
+import java.util.Locale
 
 /**
  * 圆圈（勾选圈）的填色不透明度。
@@ -484,7 +487,7 @@ fun getRelativeDueDescription(dueTimestamp: Long): String {
     val isTomorrow = nowCal.get(Calendar.YEAR) == dueCal.get(Calendar.YEAR) &&
             nowCal.get(Calendar.DAY_OF_YEAR) == dueCal.get(Calendar.DAY_OF_YEAR)
 
-    val hourStr = String.format("%02d:%02d", dueCal.get(Calendar.HOUR_OF_DAY), dueCal.get(Calendar.MINUTE))
+    val hourStr = String.format(Locale.ROOT, "%02d:%02d", dueCal.get(Calendar.HOUR_OF_DAY), dueCal.get(Calendar.MINUTE))
 
     return when {
         diff < 0 -> "已超时"
@@ -561,11 +564,15 @@ private fun TaskCheckCircle(
     }
 
     // 勾画到一半时给一次轻触反馈：手上要有一下，才配得上「完成」这件事。
-    val haptic = LocalHapticFeedback.current
+    // 只认「未完成 → 已完成」这一跳：已完成的卡滚进屏幕时也会首次组合，不能跟着震。
+    val haptics = rememberMiuHaptics()
+    var lastCompleted by remember { mutableStateOf(isCompleted) }
     LaunchedEffect(isCompleted) {
-        if (!isCompleted) return@LaunchedEffect
+        val justCompleted = isCompleted && !lastCompleted
+        lastCompleted = isCompleted
+        if (!justCompleted) return@LaunchedEffect
         delay((TaskCompleteMotion.TickDrawDelayMs + TaskCompleteMotion.TickDrawMs / 2).toLong())
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        haptics.confirm()
     }
 
     // 勾是深抹茶，不是 onPrimary（近黑）：一块淡绿底上压一道墨黑，
@@ -577,6 +584,9 @@ private fun TaskCheckCircle(
             // 勾选圈是**固定盒子**：字放大 1.5 倍、圈不变，圈就小得像个句号。
             // 所以圈跟字一起放大（见 [scaledWithText]）。
             .size(32.dp.scaledWithText())
+            // 可点范围比占位大一圈：圈在卡片最左，手指常落在它外侧那点留白上。
+            // 必须排在 clip 之前，否则命中范围会被裁回 32dp 的圆。
+            .expandedTouchTarget(44.dp)
             .clip(CircleShape)
             .clickable(
                 interactionSource = interaction,

@@ -87,6 +87,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
 import com.example.ui.theme.accentOnCourse
+import com.example.ui.theme.expandedTouchTarget
 import com.example.ui.theme.accentBarColor
 import com.example.ui.theme.deepEnoughForWhite
 import com.example.ui.theme.isGreenishColor
@@ -680,20 +681,8 @@ fun CourseLinkageSheet(
                 val isGreen = isGreenishColor(courseColor)
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (isGreen) TeaColor else courseColor.copy(alpha = 0.15f))
-                        // 同上：绿色系不描边（白边），非绿色系保留课程色的那道边。
-                        .then(
-                            if (isGreen) {
-                                Modifier
-                            } else {
-                                Modifier.border(
-                                    0.5.dp,
-                                    courseColor.copy(alpha = 0.35f),
-                                    RoundedCornerShape(6.dp)
-                                )
-                            }
-                        )
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isGreen) TeaColor else courseColor.copy(alpha = 0.16f))
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
@@ -781,7 +770,7 @@ fun CourseLinkageSheet(
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    GlassOverlayDivider()
                     Spacer(modifier = Modifier.height(10.dp))
 
                     Text(
@@ -804,9 +793,8 @@ fun CourseLinkageSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(5.dp),
-                                color = accentOnCourse(courseColor).copy(alpha = 0.12f),
-                                border = BorderStroke(0.5.dp, accentOnCourse(courseColor).copy(alpha = 0.25f))
+                                shape = RoundedCornerShape(6.dp),
+                                color = accentOnCourse(courseColor).copy(alpha = 0.12f)
                             ) {
                                 Text(
                                     text = getDayName(s.dayOfWeek),
@@ -854,9 +842,8 @@ fun CourseLinkageSheet(
                             if (weekLabel != null) {
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Surface(
-                                    shape = RoundedCornerShape(5.dp),
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
-                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = OverlaySurfaceLight
                                 ) {
                                     Text(
                                         text = weekLabel,
@@ -933,11 +920,12 @@ fun CourseLinkageSheet(
                 Button(
                     onClick = onAddNewTaskForCourse,
                     contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = courseColor,
                         contentColor = btnContentColor
                     ),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.testTag("add_task_for_course_button")
                 ) {
                     Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp), tint = btnContentColor)
@@ -997,6 +985,7 @@ fun CourseLinkageSheet(
                                 Box(
                                     modifier = Modifier
                                         .size(26.dp)
+                                        .expandedTouchTarget(40.dp)
                                         .clip(CircleShape)
                                         .background(if (isTaskGreen) TeaColor else courseColor.copy(alpha = 0.15f))
                                         .clickable { onToggleTaskComplete(task) }
@@ -1080,36 +1069,28 @@ fun CourseLinkageSheet(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(vertical = 12.dp))
+            GlassOverlayDivider(modifier = Modifier.padding(vertical = 12.dp))
 
             // Action Buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
+                GlassTonalButton(
+                    text = "编辑课程",
+                    leadingIcon = Icons.Outlined.Edit,
                     onClick = onEditCourse,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    // 不写 tint 会吃 OutlinedButton 的默认 contentColor（主题绿 #BCE472），
-// 压在近白弹层底上只有 1.4:1，等于看不见。图标跟着下面这行文字走。
-                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("编辑课程", color = MaterialTheme.colorScheme.onSurface)
-                }
-                OutlinedButton(
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                )
+                GlassTonalButton(
+                    text = "删除课程",
+                    leadingIcon = Icons.Outlined.Delete,
+                    destructive = true,
                     onClick = onDeleteCourse,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("删除课程")
-                }
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             Spacer(modifier = Modifier.height(20.dp))

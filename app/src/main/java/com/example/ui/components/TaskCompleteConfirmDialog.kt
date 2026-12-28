@@ -1,17 +1,10 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.example.data.local.TaskEntity
 
 /**
@@ -69,23 +62,18 @@ fun TaskCompleteConfirmDialog(
             )
         },
         confirmButton = {
-            Button(
+            GlassPrimaryButton(
+                text = "完成",
                 onClick = onConfirm,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                modifier = Modifier.testTag("task_complete_confirm_button")
-            ) {
-                Text("完成", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
-            }
+                testTag = "task_complete_confirm_button"
+            )
         },
         dismissButton = {
-            TextButton(
+            GlassQuietButton(
+                text = "取消",
                 onClick = onDismiss,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.testTag("task_complete_cancel_button")
-            ) {
-                Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+                testTag = "task_complete_cancel_button"
+            )
         }
     )
 }

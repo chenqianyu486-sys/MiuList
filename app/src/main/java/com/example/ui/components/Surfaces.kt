@@ -29,16 +29,15 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.roundToInt
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -53,6 +52,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -431,7 +434,8 @@ private val IslandEntryGap = 10.dp
 fun FloatingIslandNav(
     current: NavigationTab,
     onSelect: (NavigationTab) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pageProgress: (() -> Float)? = null,
 ) {
     val selectedIndex = when (current) {
         NavigationTab.DASHBOARD -> 0
@@ -444,19 +448,29 @@ fun FloatingIslandNav(
     // 矮屏（横屏 / 分屏窄条）时入口变窄：只留图标，宽度也省下来。
     val entryWidth = islandEntryMinWidth()
     val stepDistance = entryWidth + IslandEntryGap
-    val targetOffsetPx = with(density) {
-        if (selectedIndex >= 0) (stepDistance * selectedIndex).toPx() else 0f
-    }
+    val stepDistancePx = with(density) { stepDistance.toPx() }
+    val targetOffsetPx = if (selectedIndex >= 0) stepDistancePx * selectedIndex else 0f
 
-    // 平移动画：在 Draw/GPU 阶段通过 translationX 驱动，时长 150ms 与页面转场完全同频，杜绝拖沓与重绘残影
+    // 无实时进度回调时的回退动画：临界阻尼弹簧，与 Pager 同频且可随时打断。
     val indicatorOffsetPx by animateFloatAsState(
         targetValue = targetOffsetPx,
-        animationSpec = tween(
-            durationMillis = 150,
-            easing = CubicBezierEasing(0.2f, 0.0f, 0.1f, 1.0f)
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 500f,
         ),
         label = "island_indicator_offset"
     )
+
+    // 拖动全程只在跨过中线瞬间切换图标/文字高亮，其余帧零重组。
+    val visualSelectedIndex by remember(pageProgress, selectedIndex) {
+        derivedStateOf {
+            if (pageProgress != null && selectedIndex >= 0) {
+                pageProgress().roundToInt().coerceIn(0, 2)
+            } else {
+                selectedIndex
+            }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -489,12 +503,16 @@ fun FloatingIslandNav(
             ),
         contentAlignment = Alignment.CenterStart
     ) {
-        // 1. 底层高亮平移滑块：严格在 RenderNode Draw 阶段平移，不触发组件 Relayout，轻盈丝滑无拖影
+        // 1. 底层高亮平移滑块：在 RenderNode Draw 阶段直接读取实时 Pager 进度，120fps 零重组
         if (selectedIndex >= 0) {
             Box(
                 modifier = Modifier
                     .graphicsLayer {
-                        translationX = indicatorOffsetPx
+                        translationX = if (pageProgress != null) {
+                            stepDistancePx * pageProgress().coerceIn(0f, 2f)
+                        } else {
+                            indicatorOffsetPx
+                        }
                     }
                     .width(entryWidth)
                     .fillMaxHeight()
@@ -516,7 +534,7 @@ fun FloatingIslandNav(
                 label = "总览",
                 icon = Icons.Outlined.Dashboard,
                 selectedIcon = Icons.Filled.Dashboard,
-                selected = current == NavigationTab.DASHBOARD,
+                selected = visualSelectedIndex == 0,
                 onClick = { onSelect(NavigationTab.DASHBOARD) },
                 testTag = "nav_tab_dashboard"
             )
@@ -527,7 +545,7 @@ fun FloatingIslandNav(
                 label = "课表",
                 icon = Icons.Outlined.CalendarMonth,
                 selectedIcon = Icons.Filled.CalendarMonth,
-                selected = current == NavigationTab.SCHEDULE,
+                selected = visualSelectedIndex == 1,
                 onClick = { onSelect(NavigationTab.SCHEDULE) },
                 testTag = "nav_tab_schedule"
             )
@@ -538,7 +556,7 @@ fun FloatingIslandNav(
                 label = "清单",
                 icon = Icons.Outlined.Checklist,
                 selectedIcon = Icons.Filled.Checklist,
-                selected = current == NavigationTab.CHECKLIST,
+                selected = visualSelectedIndex == 2,
                 onClick = { onSelect(NavigationTab.CHECKLIST) },
                 testTag = "nav_tab_checklist"
             )
@@ -573,6 +591,10 @@ private fun IslandEntry(
     Column(
         modifier = modifier
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .semantics {
+                this.selected = selected
+                this.role = Role.Tab
+            }
             .clip(RoundedCornerShape(20.dp))
             .clickable { onClick() }
             // 内边距跟着字放大：算岛高时算的也是这一份（见 [islandEntryPadV]）。

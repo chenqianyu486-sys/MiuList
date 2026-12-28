@@ -3,11 +3,19 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -46,17 +54,31 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import com.example.ui.theme.cardRevealAt
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -86,6 +108,7 @@ import com.example.ui.components.epochDayOf
 import com.example.ui.components.formatPeriodRange
 import com.example.ui.components.todayCalendar
 import com.example.ui.components.todayStatusLabel
+import com.example.data.calendar.AppZone
 import com.example.data.calendar.DayOffReason
 import com.example.data.calendar.EpochDays
 import com.example.data.calendar.ScheduleResolver
@@ -106,10 +129,23 @@ import com.example.ui.theme.asGridLine
 import com.example.ui.theme.LimeGreenOnPrimary
 import com.example.ui.theme.LimeGreenPrimary
 import com.example.ui.theme.LocalGlassHazeState
+import com.example.ui.theme.LocalWallpaperIsCustom
 import com.example.ui.theme.LocalEffectiveFontScale
 import com.example.ui.theme.MiuType
 import com.example.ui.theme.TeaColor
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.LimeGreenOnLight
+import com.example.ui.theme.ScrollEdgeFade
+import com.example.ui.theme.rememberScrollEdgeFadeSource
+import com.example.ui.theme.scrollEdgeSource
+import com.example.ui.theme.ScrollToTopEffect
+import com.example.ui.theme.expandedTouchTarget
+import com.example.ui.theme.LocalParentPagerContext
+import com.example.ui.theme.MiuPageSnapSpring
+import com.example.ui.theme.nestedPagerEdgeYield
+import com.example.ui.theme.rememberMiuHaptics
+import com.example.ui.theme.rememberMiuPagerFlingBehavior
+import com.example.ui.theme.touchOverflow
 import com.example.ui.theme.isGreenishColor
 import com.example.ui.theme.glassSurface
 import com.example.ui.theme.controlSurface
@@ -120,8 +156,12 @@ import com.example.ui.theme.rememberCardRevealProgress
 import com.example.ui.theme.rememberCappedFontDensity
 import com.example.ui.theme.TimetableMaxFontScale
 import com.example.ui.viewmodel.MainUiState
+import com.example.ui.viewmodel.NavigationTab
 import com.example.ui.viewmodel.ScheduleViewMode
 import java.util.Calendar
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlin.math.abs
 
 @Composable
 fun ScheduleScreen(
@@ -132,11 +172,19 @@ fun ScheduleScreen(
     onInspectCourse: (CourseWithSlots) -> Unit,
     /** 点考试卡/考试格 → 打开考试编辑弹层（本地可改考场 / 座位 / 时刻）。 */
     onEditExam: (ExamEntry) -> Unit = {},
+    /** 再点一次浮岛上的「课表」时 +1：当前视图滚回顶部。 */
+    scrollToTopRequest: Int = 0,
+    timelineListState: LazyListState = rememberLazyListState(),
+    weekScrollState: ScrollState = rememberScrollState(),
+    weekScrollOffset: MutableIntState = remember { mutableIntStateOf(weekScrollState.value) },
     modifier: Modifier = Modifier
 ) {
     // 排课判定的唯一入口：开课周次、停课、补课都在它里面，
     // 周课表与列表页共用，不会各算各的。
     val resolver = remember(state.calendar) { ScheduleResolver(state.calendar) }
+    val parentPager = LocalParentPagerContext.current
+    val weekGesturesEnabled = parentPager == null ||
+        parentPager.pagerState.currentPage == parentPager.anchorPage
     Column(
         modifier = modifier.fillMaxSize()
     ) {
@@ -191,6 +239,8 @@ fun ScheduleScreen(
         //
         // weight(1f) 挂在 AnimatedContent **自己**身上而不是里面的内容：
         // ColumnScope 只对直接子节点有效，挪进内容 lambda 里编译不过。
+        val parentCardReveal = LocalCardRevealProgress.current
+        val hasRenderedView = remember { mutableStateOf(false) }
         AnimatedContent(
             targetState = state.scheduleViewMode,
             transitionSpec = { pageChangeSpec() },
@@ -199,10 +249,10 @@ fun ScheduleScreen(
                 .weight(1f),
             label = "schedule_view_transition"
         ) { viewMode ->
-            // 第三段：课程块由虚及实、从上往下依次亮起。规格与时间轴和底部浮岛
-            // 切页是同一份（见 Mica.kt），所以这里不传首帧豁免——每次重建都真的
-            // 存在一次「旧视图」，该放就放。
-            val cardRevealState = rememberCardRevealProgress()
+            val cardRevealState = rememberCardRevealProgress(
+                firstMountSeed = if (!hasRenderedView.value && parentCardReveal.value >= 1f) 1f else 0f
+            )
+            LaunchedEffect(Unit) { hasRenderedView.value = true }
 
             CompositionLocalProvider(LocalCardRevealProgress provides cardRevealState) {
                 if (viewMode == ScheduleViewMode.WEEK_GRID) {
@@ -212,19 +262,20 @@ fun ScheduleScreen(
                     // 七列按「这一周真实的日期」排，不是按星期几——补课只有在这里才表达得出来。
                     // 判定全部交给 resolver 的 weekPlan（与列表页 slotsOn 同一套），
                     // 这一层不再自己筛一次，免得两边各算各的。
-                    val plan = remember(
+                    //
+                    // 传的是「按周号取计划」的函数：翻周动画里新旧两页各取各的。
+                    val planOf: (Int) -> List<WeekDayPlan> = remember(
+                        resolver,
                         state.courseSlots,
-                        state.slotWeeks,
-                        state.selectedWeek,
-                        state.calendar
+                        state.slotWeeks
                     ) {
-                        resolver.weekPlan(state.selectedWeek, state.courseSlots, state.slotWeeks)
+                        { w -> resolver.weekPlan(w, state.courseSlots, state.slotWeeks) }
                     }
                     WeekTimetableGrid13(
                         week = state.selectedWeek,
                         currentWeek = state.currentWeek,
                         totalWeeks = state.totalWeeks,
-                        plan = plan,
+                        planOf = planOf,
                         coursesWithSlots = state.coursesWithSlots,
                         tasks = state.tasks,
                         exams = state.exams,
@@ -233,6 +284,10 @@ fun ScheduleScreen(
                         onOpenWeekPicker = onOpenWeekPicker,
                         onInspectCourse = onInspectCourse,
                         onEditExam = onEditExam,
+                        scrollToTopRequest = scrollToTopRequest,
+                        gesturesEnabled = weekGesturesEnabled,
+                        scrollState = weekScrollState,
+                        weekScrollOffset = weekScrollOffset,
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
@@ -246,6 +301,8 @@ fun ScheduleScreen(
                         weeksBySlotId = state.slotWeeks,
                         onInspectCourse = onInspectCourse,
                         onEditExam = onEditExam,
+                        scrollToTopRequest = scrollToTopRequest,
+                        listState = timelineListState,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = PageHInset)
@@ -346,12 +403,14 @@ private fun FlatSegmentedRow(
     modifier: Modifier = Modifier,
     content: @Composable RowScope.() -> Unit
 ) {
-    // 指示器的位移就是「段宽 + 缝」，索引直接乘进去：两档等宽，所以不需要测宽，
-    // 也不需要在切换时读布局去反推每档的实际位置。
-    val indicatorOffset by animateDpAsState(
-        targetValue = if (selectedIndex == 0) 0.dp
-        else segmentWidth + ScheduleTabInset,
-        animationSpec = tween(ScheduleTabAnimMs, easing = FastOutSlowInEasing),
+    // 指示器在 Draw 阶段用 translationX 驱动，零重组且支持快速连点打断。
+    val stepPx = with(LocalDensity.current) { (segmentWidth + ScheduleTabInset).toPx() }
+    val indicatorOffsetPx by animateFloatAsState(
+        targetValue = if (selectedIndex == 0) 0f else stepPx,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 520f,
+        ),
         label = "schedule_tab_indicator"
     )
     Box(
@@ -370,7 +429,7 @@ private fun FlatSegmentedRow(
         // 于是「列表」被挤出框外看不见——实机截图才发现，编译期完全看不出来。
         Box(
             modifier = Modifier
-                .offset(x = indicatorOffset)
+                .graphicsLayer { translationX = indicatorOffsetPx }
                 .width(segmentWidth)
                 .fillMaxHeight()
                 .controlSurface(
@@ -417,6 +476,10 @@ private fun FlatSegment(
     Box(
         modifier = modifier
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .semantics {
+                this.selected = selected
+                this.role = Role.Tab
+            }
             // 段宽由外层统一量出来（两档等宽），这里不再写死。
             .width(segmentWidth)
             .clip(RoundedCornerShape(8.dp))
@@ -626,6 +689,7 @@ private fun periodRulerWidth(): Dp {
 private fun WeekStrip(
     week: Int,
     currentWeek: Int,
+    totalWeeks: Int,
     plan: List<WeekDayPlan>,
     canGoBack: Boolean,
     canGoForward: Boolean,
@@ -650,10 +714,21 @@ private fun WeekStrip(
         if (makeupDays > 0) add("补课 $makeupDays 天")
     }
 
+    val isCustomWallpaper = LocalWallpaperIsCustom.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 2.dp, bottom = 2.dp),
+            .then(
+                if (isCustomWallpaper) {
+                    Modifier
+                        .padding(horizontal = PageHInset)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.56f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                } else {
+                    Modifier.padding(top = 2.dp, bottom = 2.dp)
+                }
+            ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -685,14 +760,44 @@ private fun WeekStrip(
                 onClick = { onSelectWeek(week + 1) }
             )
         }
-        if (notes.isNotEmpty()) {
-            Text(
-                text = notes.joinToString(" · "),
-                fontSize = 10.sp,
-                color = TextSecondary,
-                maxLines = 1,
-                modifier = Modifier.padding(top = 1.dp)
-            )
+        // 翻离本周之后，备注行末尾多一个「回本周」：只是一行字，没有底色和边框。
+        val showBackToCurrent = week != currentWeek && currentWeek in 1..totalWeeks
+        if (notes.isNotEmpty() || showBackToCurrent) {
+            Row(
+                modifier = Modifier.padding(top = 1.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (notes.isNotEmpty()) {
+                    Text(
+                        text = notes.joinToString(" · "),
+                        fontSize = 10.sp,
+                        color = TextSecondary,
+                        maxLines = 1
+                    )
+                }
+                if (showBackToCurrent) {
+                    if (notes.isNotEmpty()) {
+                        Text(text = " · ", fontSize = 10.sp, color = TextSecondary, maxLines = 1)
+                    }
+                    Text(
+                        text = "回本周",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LimeGreenOnLight,
+                        maxLines = 1,
+                        modifier = Modifier
+                            // 字只有 10sp 高：点击范围往上下各溢出 8dp，行高不变。
+                            .touchOverflow(horizontal = 6.dp, vertical = 8.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClickLabel = "回到第 $currentWeek 周"
+                            ) { onSelectWeek(currentWeek) }
+                            .padding(horizontal = 6.dp, vertical = 8.dp)
+                            .testTag("week_strip_back_to_current")
+                    )
+                }
+            }
         }
     }
 }
@@ -715,7 +820,8 @@ private fun WeekStepButton(
     IconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.size(30.dp)
+        // 占位仍是 30dp；可点范围放大到 40dp，旁边就是周次文字的点击区，不能再大。
+        modifier = Modifier.size(30.dp).expandedTouchTarget(40.dp)
     ) {
         Icon(
             imageVector = icon,
@@ -745,10 +851,11 @@ private fun WeekStepButton(
 private fun WeekDayHeaderCell(
     dayLabel: String,
     isToday: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    dateLabel: String? = null
 ) {
     val contentColor = if (isToday) LimeGreenOnPrimary else MaterialTheme.colorScheme.onSurface
-    Row(
+    Column(
         modifier = modifier
             .padding(horizontal = 2.dp)
             .height(WeekHeaderHeight * LocalEffectiveFontScale)
@@ -759,17 +866,48 @@ private fun WeekDayHeaderCell(
                 color = if (isToday) LimeGreenPrimary else ChipSurfaceNeutral,
                 accent = isToday
             ),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
         Text(
             text = "周$dayLabel",
-            fontSize = 11.5.sp,
+            fontSize = if (dateLabel != null) 10.5.sp else 11.5.sp,
+            lineHeight = 12.sp,
             fontWeight = if (isToday) FontWeight.Bold else FontWeight.SemiBold,
             color = contentColor,
             maxLines = 1
         )
+        if (dateLabel != null) {
+            Text(
+                text = dateLabel,
+                fontSize = 8.5.sp,
+                lineHeight = 9.5.sp,
+                color = contentColor.copy(alpha = 0.72f),
+                maxLines = 1
+            )
+        }
     }
+}
+
+/** 计算当前时刻在周课表纵向的节次位置（1 基浮点）；不在作息范围内返回 null。 */
+private fun currentPeriodOffset(periodTable: PeriodTable, nowMinute: Int): Float? {
+    val sorted = periodTable.periods.sortedBy { it.period }
+    if (sorted.isEmpty()) return null
+    if (nowMinute < sorted.first().startMinute || nowMinute > sorted.last().endMinute) return null
+    for (i in sorted.indices) {
+        val p = sorted[i]
+        if (nowMinute in p.startMinute..p.endMinute) {
+            val span = (p.endMinute - p.startMinute).coerceAtLeast(1)
+            return (p.period - 1) + (nowMinute - p.startMinute).toFloat() / span
+        }
+        if (i < sorted.lastIndex) {
+            val next = sorted[i + 1]
+            if (nowMinute > p.endMinute && nowMinute < next.startMinute) {
+                return p.period.toFloat()
+            }
+        }
+    }
+    return null
 }
 
 /**
@@ -839,7 +977,8 @@ fun WeekTimetableGrid13(
     currentWeek: Int,
     /** 学期总周数。翻周箭头的上界：学期之外没有课表，翻过去只会得到一张全空的表。 */
     totalWeeks: Int,
-    plan: List<WeekDayPlan>,
+    /** 按周号取这一周的计划。翻周动画里新旧两页各取各的，所以要的是函数而不是一份现成的计划。 */
+    planOf: (Int) -> List<WeekDayPlan>,
     coursesWithSlots: List<CourseWithSlots>,
     tasks: List<TaskEntity>,
     /** 考试：按日期落到对应那一周的列里，再按时刻换算成节次。 */
@@ -850,10 +989,16 @@ fun WeekTimetableGrid13(
     onInspectCourse: (CourseWithSlots) -> Unit,
     /** 点考试格 → 打开考试编辑弹层。 */
     onEditExam: (ExamEntry) -> Unit = {},
+    /** 再点一次浮岛上的「课表」：滚回第 1 节。 */
+    scrollToTopRequest: Int = 0,
+    gesturesEnabled: Boolean = true,
+    scrollState: ScrollState = rememberScrollState(),
+    weekScrollOffset: MutableIntState = remember { mutableIntStateOf(scrollState.value) },
     modifier: Modifier = Modifier
 ) {
     val dayLabels = listOf("一", "二", "三", "四", "五", "六", "日")
-    val courseMap = coursesWithSlots.associateBy { it.course.id }
+    val courseMap = remember(coursesWithSlots) { coursesWithSlots.associateBy { it.course.id } }
+    val tasksByCourseId = remember(tasks) { tasks.groupBy { it.courseId } }
     val cardRevealProgress = LocalCardRevealProgress.current
     // 「今天」整列的模糊要用页面那层 haze 状态（MainActivity 挂在内容 Box 上的
     // 进程级实例）。取 Local 是因为弹层在独立窗口里拿不到它——这里正好相反，
@@ -870,7 +1015,65 @@ fun WeekTimetableGrid13(
     // 之前这里传的是 `selectedScheduleDay`（今天的星期几），于是看第 3 周也会把周一标绿。
     val today = remember { EpochDays.today() }
 
-    val scrollState = rememberScrollState()
+    // 嵌套真跟手周次 Pager：跨度 <= 2 周走弹簧动画，远跳（周次选择器）直接就位。
+    val safeTotalWeeks = totalWeeks.coerceAtLeast(1)
+    val clampedWeek = week.coerceIn(1, safeTotalWeeks)
+    val weekPagerState = rememberPagerState(
+        initialPage = clampedWeek - 1,
+        pageCount = { safeTotalWeeks }
+    )
+    val weekPagerFling = rememberMiuPagerFlingBehavior(
+        state = weekPagerState,
+        snapPositionalThreshold = 0.24f
+    )
+    val parentPager = LocalParentPagerContext.current
+    val haptics = rememberMiuHaptics()
+    val currentWeekProp by rememberUpdatedState(clampedWeek)
+    val currentOnSelectWeek by rememberUpdatedState(onSelectWeek)
+    var programmaticWeekScroll by remember { mutableStateOf(false) }
+
+    LaunchedEffect(clampedWeek, safeTotalWeeks) {
+        val target = clampedWeek - 1
+        if (weekPagerState.currentPage != target || weekPagerState.currentPageOffsetFraction != 0f) {
+            if (abs(weekPagerState.currentPage - target) > 2) {
+                weekPagerState.scrollToPage(target)
+            } else {
+                programmaticWeekScroll = true
+                try {
+                    weekPagerState.animateScrollToPage(target, animationSpec = MiuPageSnapSpring)
+                } finally {
+                    programmaticWeekScroll = false
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(weekPagerState) {
+        snapshotFlow { weekPagerState.currentPage }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect {
+                if (!programmaticWeekScroll) {
+                    haptics.tick()
+                }
+            }
+    }
+
+    LaunchedEffect(weekPagerState) {
+        snapshotFlow { weekPagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                val settledWeek = page + 1
+                if (settledWeek != currentWeekProp) {
+                    currentOnSelectWeek(settledWeek)
+                }
+            }
+    }
+
+    val displayWeek = (weekPagerState.currentPage + 1).coerceIn(1, safeTotalWeeks)
+    val canGoBack = displayWeek > 1
+    val canGoForward = displayWeek < totalWeeks
+    val stripPlan = remember(displayWeek, planOf) { planOf(displayWeek) }
 
     // 网格内字号**封顶**（见 TimetableMaxFontScale）。
     //
@@ -888,387 +1091,417 @@ fun WeekTimetableGrid13(
         modifier = modifier
             .fillMaxWidth()
             // 栅格**不铺自己的底**：让它透出 AppBackgroundLayer 的默认壁纸。
-            //
-            // 这里原来有一层 `surface.copy(alpha = 0.88f)`（近白 #FAFBFC 压 88%），
-            // 注释写的是「平涂微透底色，避免全屏 recursive hazeEffect」——那是纯白页面底
-            // 时代的做法：88% 不透明铺满整个栅格，等于把壁纸挡掉一大层，课表页于是
-            // 成了全 App 唯一一块发灰的底，与其它三页割裂。
-            //
-            // 真正要解决的是「渲染残影与开销」，而那件事的正解是**别用 haze**：
-            // 栅格平涂透底时背后只有壁纸（无 detail、糊了等于没糊），不需要模糊；
-            // 而一旦给整块栅格挂 recursive hazeEffect，才是真会出残影。
-            // 这里改为不铺底，代价是空格子直接透出壁纸，收益是四页底色一致。
             .background(Color.Transparent)
     ) {
-        // 周次条放在栅格**自己**的头部而不是页面上方那一行：它只在周课表视图里有意义
-        // （列表页是从今天往后推的，没有「浏览第几周」这回事），跟着栅格走就不用为
-        // 列表页也预留它那一行高度。
+        // 周次条随当前拖过中线的周次实时刷新，但本身保持固定不随表头平移。
         WeekStrip(
-            week = week,
+            week = displayWeek,
             currentWeek = currentWeek,
-            plan = plan,
-            // 翻周只在学期范围内开：翻到学期外的那几周只会得到一张七列全空的表，
-            // 而那不是用户要找的东西——学期外的情况留给周次条上的「不在学期范围内」。
-            canGoBack = week > 1,
-            canGoForward = week < totalWeeks,
+            totalWeeks = totalWeeks,
+            plan = stripPlan,
+            canGoBack = canGoBack,
+            canGoForward = canGoForward,
             onSelectWeek = onSelectWeek,
             onOpenPicker = onOpenWeekPicker
         )
 
-        // 吸顶星期表头：每列一个独立圆角块，今天填绿，其余是中性片
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // 刻度列在表头的占位：与网格主体刻度列完全同宽（rulerWidth），保证表头 7 列与网格 7 列精确对齐
-            Box(modifier = Modifier.width(rulerWidth))
-            plan.forEach { dayPlan ->
-                WeekDayHeaderCell(
-                    dayLabel = dayLabels.getOrElse(dayPlan.dayOfWeek - 1) { "" },
-                    isToday = dayPlan.epochDay == today,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        // 表头与课表主体之间的分隔线
-        //
-        // **与行线完全同档**（FlatGridLine，0.5dp）：这条原来两样都加过——1.dp 且深一档色。
-        // 1dp 那份是纯白底时代的逻辑（线越粗越能在近白底上被看见），底换成壁纸后不成立：
-        // 表头七列自己就是玻璃块，边界本来就有。
-        //
-        // 色深那份也一并去掉：**表头与主体的分界不需要另立一档**。这条线要的只是
-        // 「别让表头的块直接贴在第一节课上」，做到这件事就够了；给它更粗或更深的一档，
-        // 等于宣告「这里有个更重要的地方」，可表头并不比别的行更重要，读者却要为此
-        // 停一下。栅格里**所有**横线因此同粗同色，层级不再由某一根线的粗细或深浅暗示。
+        // 星期表头 + 栅格主体：嵌套 1:1 跟手 HorizontalPager，仅在首/末周边缘让路给父 Tab Pager。
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(0.5.dp)
-                .background(FlatGridLine.asGridLine())
-        )
-
-        // 可纵向滚动的 1-13 节主体
-        //
-        // 底部**要**垫 islandBottomInset —— 但垫的是**滚动内容的尾部留白**，
-        // 不是把网格本身垫高。
-        //
-        // ## 为什么不垫
-        //
-        // 这里原来写的是「不垫：课表是固定高度的网格，底部留白会让表格提前收住、
-        // 下面空一块，把浮岛衬成『贴在空白上』而不是『浮在课表上』」。
-        //
-        // 那条理由在**基准屏**上成立（那里 13 节本来就放得下，垫不垫都看不见差别），
-        // 在**真机**上却是反的：
-        //
-        // 用户真机 1080×2414 @520dpi = 332×743 dp，比基准屏矮 19%
-        // （同样 1080 像素宽，密度高 24%，于是 dp 高度少一大截）。
-        // 13 节在这里根本放不下，网格只能滚动 —— 而不垫底留白时，
-        // **滚到最后也停不住**：最后几节的课程块永远压在浮岛底下。
-        //
-        // 实测（真机 332dp / 字号 1.16）：周五「体育训练与比赛」有 183 px、
-        // 周二 52 px 的课程块落在浮岛后面看不见 —— 用户说的
-        // 「完全漏掉晚课」就是这件事，不是「表格太高」。
-        //
-        // ## 垫了以后是什么样
-        //
-        // 与另外三页同一套做法（见 DashboardScreen / ChecklistScreen / SettingsScreen
-        // 的 `contentPadding = PaddingValues(bottom = islandBottomInset())`）：
-        // 网格仍然**铺到面板底**，浮岛仍然压着行线和节次数字（毛玻璃透出内容，
-        // 「浮在课表上」的观感一分不变）；只是**滚到底时**最后几节能停在岛的上方，
-        // 不再被压在下面。
-        //
-        // 实现上用的是**滚动内容上的底部 padding**（`verticalScroll` 之后那一层），
-        // 而不是 `Modifier.contentPadding`：后者是 1.9 才有的 API，这个工程跑 1.7。
-        //
-        // 为什么是 padding 而不是把网格本身加高：
-        // 网格加高的话，行线（由 13 个循环画的 0.5dp 细线）会与竖线长度对不上 ——
-        // 竖线跟随列高延伸、行线只画 13 条，底部多出一段没有横线的空白。
-        //
-        // 而垫在**滚动内容**上时，网格**仍然是那么大**，只是内容多出一段可滚的留白：
-        // 网格下缘仍然贴着面板底，浮岛仍然压着行线与节次数字（毛玻璃透出内容），
-        // 「浮在课表上」的样子一分不变；变的只是**滚到底时**最后几节能停在岛上方。
-        //
-        // modifier 的顺序是关键：`padding` 必须在 `verticalScroll` **之后** ——
-        // 放在之前是给「滚动视口」留白（视口本身被缩小，网格不再铺到面板底，
-        // 浮岛就真的贴在空白上了，那正是要避免的）；放在之后才是给「滚动内容」
-        // 留白，滚动视口不变、网格照旧铺到底。
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
                 .weight(1f)
-                .verticalScroll(scrollState)
-                .padding(bottom = islandBottomInset())
+                .then(
+                    if (parentPager != null) {
+                        Modifier.nestedPagerEdgeYield(weekPagerState, parentPager)
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
-            // 左侧节次刻度列
-            //
-            // 节次数字原来在 7 个日列里各画一遍（7 × 13 = 91 个水印），靠「有课时被卡片
-            // 盖住」才不至于糊成一片——那本身就是靠遮挡救噪音，越宽的课程块越把刻度吃掉，
-            // 于是表头第一列常常一个数字都看不到。搬到这里之后：
-            // 数字只出现一次、永远可见、不与课程块争位置，整列宽度让给七个日列。
-            //
-            // 刻度栏本身**不画横线**：行线从右侧的标尺轴才开始往右贯通，刻度区保持干净，
-            // 眼睛读的是「标尺 + 右侧网格」两块，而不是一块被线切碎的面。
-            Box(
-                modifier = Modifier
-                    .width(rulerWidth)
-                    .height(totalHeight)
-            ) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    for (period in 1..periodsPerDay) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(periodHeight),
-                            contentAlignment = Alignment.CenterEnd
-                        ) {
-                            Text(
-                                text = "$period",
-                                modifier = Modifier.padding(end = 7.dp),
-                                color = FlatGridNumber.asGridLine(),
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
-                            )
-                        }
+        HorizontalPager(
+            state = weekPagerState,
+            beyondViewportPageCount = 1,
+            pageSpacing = 12.dp,
+            flingBehavior = weekPagerFling,
+            userScrollEnabled = gesturesEnabled,
+            key = { it + 1 },
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            val shownWeek = page + 1
+            val plan = remember(shownWeek, planOf) { planOf(shownWeek) }
+            val pageScrollState = rememberScrollState(initial = weekScrollOffset.intValue)
+            val isActiveWeekPage = weekPagerState.currentPage == page
+
+            // 活跃周滚动时写回共享偏移；预组合的相邻周跟随同步，避免翻周时上下节次错位。
+            LaunchedEffect(pageScrollState, isActiveWeekPage) {
+                if (isActiveWeekPage) {
+                    snapshotFlow { pageScrollState.value }
+                        .distinctUntilChanged()
+                        .collect { weekScrollOffset.intValue = it }
+                }
+            }
+            LaunchedEffect(weekScrollOffset.intValue, isActiveWeekPage) {
+                if (!isActiveWeekPage && !pageScrollState.isScrollInProgress) {
+                    val target = weekScrollOffset.intValue
+                    if (pageScrollState.value != target) {
+                        pageScrollState.scrollTo(target)
                     }
                 }
-                // 标尺轴：刻度与网格之间的分界
+            }
+            if (isActiveWeekPage) {
+                ScrollToTopEffect(scrollToTopRequest) { pageScrollState.animateScrollTo(0) }
+            }
+
+            val gridLineColor = FlatGridLine.asGridLine()
+            val columnLineColor = FlatGridColumnLine.asGridLine()
+            val periodRowCount = periodTable.periodsPerDay
+
+            Column(modifier = Modifier.fillMaxSize()) {
+                // 吸顶星期表头：每列一个独立圆角块，今天填绿，其余是中性片
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // 刻度列在表头的占位：与网格主体刻度列完全同宽（rulerWidth），保证表头 7 列与网格 7 列精确对齐
+                    Box(modifier = Modifier.width(rulerWidth))
+                    plan.forEach { dayPlan ->
+                        WeekDayHeaderCell(
+                            dayLabel = dayLabels.getOrElse(dayPlan.dayOfWeek - 1) { "" },
+                            dateLabel = EpochDays.formatShort(dayPlan.epochDay),
+                            isToday = dayPlan.epochDay == today,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // 表头与课表主体之间的分隔线
                 //
-                // 原先它是整表唯一「结构性」的竖线、比列分隔线深一档，这条差异化也去掉了。
-                // 竖线本来就不承担「说明什么」：左边几串节次数字（FlatGridNumber）已经把
-                // 「这里是刻度」说清楚了，线只需要把两块区分开。再给线加一档深浅，
-                // 换来的是一道比左右所有竖线都抢眼的边框，而不是信息。
+                // **与行线完全同档**（FlatGridLine，0.5dp）：这条原来两样都加过——1.dp 且深一档色。
+                // 1dp 那份是纯白底时代的逻辑（线越粗越能在近白底上被看见），底换成壁纸后不成立：
+                // 表头七列自己就是玻璃块，边界本来就有。
+                //
+                // 色深那份也一并去掉：**表头与主体的分界不需要另立一档**。这条线要的只是
+                // 「别让表头的块直接贴在第一节课上」，做到这件事就够了；给它更粗或更深的一档，
+                // 等于宣告「这里有个更重要的地方」，可表头并不比别的行更重要，读者却要为此
+                // 停一下。栅格里**所有**横线因此同粗同色，层级不再由某一根线的粗细或深浅暗示。
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .width(0.5.dp)
-                        .fillMaxHeight()
+                        .fillMaxWidth()
+                        .height(0.5.dp)
                         .background(FlatGridLine.asGridLine())
                 )
-            }
 
-            // 7 Day Columns —— 每一列是这一周里的一个**真实日期**，不是「星期几」
-            plan.forEachIndexed { columnIndex, dayPlan ->
-                val isToday = dayPlan.epochDay == today
-                val isHoliday = dayPlan.offReason == DayOffReason.NO_CLASS ||
-                    dayPlan.offReason == DayOffReason.VACATED
-                val daySlots = dayPlan.slots
-                // 这一列的考试：按日期对上，再把钟点换算成节次（考试没有节号）。
-                val dayExams = remember(exams, dayPlan.epochDay, periodTable) {
-                    exams.filter { examEpochDay(it) == dayPlan.epochDay }
-                        .mapNotNull { exam ->
-                            if (exam.startMinute <= 0) return@mapNotNull null
-                            val span = periodTable.periodSpanOf(exam.startMinute, exam.endMinute)
-                                ?: return@mapNotNull null
-                            exam to span
-                        }
-                }
-                // 考试先折成「虚拟时段」，好和课程**一起**过分栏算法 ——
-                // 同一格里既有课又有考时，它们得并排，不能互相压住。
+                // 可纵向滚动的 1-13 节主体
                 //
-                // 虚拟时段的 id 用**负数**：真实的时段 id 是自增正数，不会撞。
-                val examSlots = remember(dayExams) {
-                    dayExams.mapIndexed { index, (exam, span) ->
-                        CourseSlotEntity(
-                            id = (EXAM_SLOT_ID_BASE - index).toLong(),
-                            courseId = 0L,
-                            dayOfWeek = dayPlan.dayOfWeek,
-                            startPeriod = span.first,
-                            endPeriod = span.last,
-                            classroom = exam.classroom
-                        )
-                    }
-                }
-                val examBySlotId = remember(dayExams) {
-                    dayExams.mapIndexed { index, pair ->
-                        (EXAM_SLOT_ID_BASE - index).toLong() to pair.first
-                    }.toMap()
-                }
-                // 撞课的课在这里被分好列，后面按列宽摆格子
-                val placements = layoutDaySlots(daySlots + examSlots)
-                // 入场序号按**节次**排，不按并排列：撞课并排的两块在同一行同一高度，
-                // 按列排会让它们一个在左上、一个在右下依次亮起，读起来像错位而不是
-                // 同时出现。所以这里只按 startPeriod 排序，同节次的块拿到同一个序号。
-                val revealOrderBySlotId = remember(placements) {
-                    placements
-                        .sortedBy { it.slot.startPeriod }
-                        .distinctBy { it.slot.startPeriod }
-                        .mapIndexed { index, place -> place.slot.startPeriod to index }
-                        .toMap()
-                }
-
-                BoxWithConstraints(
+                // 底部**要**垫 islandBottomInset —— 但垫的是**滚动内容的尾部留白**，
+                // 不是把网格本身垫高。
+                //
+                // ## 为什么不垫
+                //
+                // 这里原来写的是「不垫：课表是固定高度的网格，底部留白会让表格提前收住、
+                // 下面空一块，把浮岛衬成『贴在空白上』而不是『浮在课表上』」。
+                //
+                // 那条理由在**基准屏**上成立（那里 13 节本来就放得下，垫不垫都看不见差别），
+                // 在**真机**上却是反的：
+                //
+                // 用户真机 1080×2414 @520dpi = 332×743 dp，比基准屏矮 19%
+                // （同样 1080 像素宽，密度高 24%，于是 dp 高度少一大截）。
+                // 13 节在这里根本放不下，网格只能滚动 —— 而不垫底留白时，
+                // **滚到最后也停不住**：最后几节的课程块永远压在浮岛底下。
+                //
+                // 实测（真机 332dp / 字号 1.16）：周五「体育训练与比赛」有 183 px、
+                // 周二 52 px 的课程块落在浮岛后面看不见 —— 用户说的
+                // 「完全漏掉晚课」就是这件事，不是「表格太高」。
+                //
+                // ## 垫了以后是什么样
+                //
+                // 与另外三页同一套做法（见 DashboardScreen / ChecklistScreen / SettingsScreen
+                // 的 `contentPadding = PaddingValues(bottom = islandBottomInset())`）：
+                // 网格仍然**铺到面板底**，浮岛仍然压着行线和节次数字（毛玻璃透出内容，
+                // 「浮在课表上」的观感一分不变）；只是**滚到底时**最后几节能停在岛的上方，
+                // 不再被压在下面。
+                //
+                // 实现上用的是**滚动内容上的底部 padding**（`verticalScroll` 之后那一层），
+                // 而不是 `Modifier.contentPadding`：后者是 1.9 才有的 API，这个工程跑 1.7。
+                //
+                // 为什么是 padding 而不是把网格本身加高：
+                // 网格加高的话，行线（由 13 个循环画的 0.5dp 细线）会与竖线长度对不上 ——
+                // 竖线跟随列高延伸、行线只画 13 条，底部多出一段没有横线的空白。
+                //
+                // 而垫在**滚动内容**上时，网格**仍然是那么大**，只是内容多出一段可滚的留白：
+                // 网格下缘仍然贴着面板底，浮岛仍然压着行线与节次数字（毛玻璃透出内容），
+                // 「浮在课表上」的样子一分不变；变的只是**滚到底时**最后几节能停在岛上方。
+                //
+                // modifier 的顺序是关键：`padding` 必须在 `verticalScroll` **之后** ——
+                // 放在之前是给「滚动视口」留白（视口本身被缩小，网格不再铺到面板底，
+                // 浮岛就真的贴在空白上了，那正是要避免的）；放在之后才是给「滚动内容」
+                // 留白，滚动视口不变、网格照旧铺到底。
+                Box(
                     modifier = Modifier
+                        .fillMaxWidth()
                         .weight(1f)
-                        .height(totalHeight)
-                        // 「今天」整列 = **一层真·背景模糊**，不是平涂色块。
-                        //
-                        // 原来是 `.background(FlatTodayColumn)` 硬涂一层冷绿。涂色只能靠
-                        // 不透明度表达「今天」：压得越明显越像一块贴上去的色板，压得越淡
-                        // 越认不出来——上一轮为了在壁纸上还看得见，压到 #B8D2CB 已经是
-                        // 「能看清但确实是一块板」的位置，而它同时把整列 624.dp 高的壁纸
-                        // 一起盖掉了。模糊则是直接作用在壁纸本身，颜色随壁纸走、整列
-                        // 自然融进底子，没有「贴上去」的边。
-                        //
-                        // 为什么用 haze 而不是 Modifier.blur()：后者糊的是**自己这层**
-                        // （连同列内的行线和节次数字一起糊掉），而我们要糊的是**背后**的
-                        // 壁纸。haze 读的是 hazeSource 那层，语义正好对上。
-                        //
-                        // 但光靠模糊**不足以**表达「今天」，这一点必须说清楚，否则下次
-                        // 有人会以为是 bug 又调回去：
-                        //
-                        // 壁纸是极平滑的渐变（相邻像素最大差 2/255），30.dp 糊完
-                        // 颜色几乎不变。实测糊完的今天列是 #EFE8EF，隔壁普通列 #F0EAEE，
-                        // **对比度 1.005:1，等于什么都没画**。模糊负责的是「质感」
-                        // （让这一列不像贴上去的色板），「今天」这件事真正由两处承担：
-                        // 星期表头那一列的绿块，和下面这层淡色染色。
-                        //
-                        // 两者分工：表头绿块是**主标识**（不依赖任何底色，永远可见）；
-                        // 整列淡色是**加强线索**（一眼扫到「整列是今天」）。
-                        // 所以染色必须够淡——它是线索不是主角，压过头就又变回色板。
-                        //
-                        // hazeState 为 null 时（Local 默认值 = 没开 haze）不能挂
-                        // hazeEffect：它要求非空 HazeState，传 null 编译不过；
-                        // 强行兜一个 OverlayHazeState 也不行——那会拿到一个没录过任何
-                        // 内容的空源，糊出一块比周围更平的色块，比不标还糟。
-                        // 那种场合退回纯染色：表头绿块仍在，「今天」不会丢。
-                        .then(
-                            if (isToday) {
-                                val todayBase = Modifier.background(TodayColumnTint)
-                                if (hazeState == null) {
-                                    todayBase
-                                } else {
-                                    todayBase.hazeEffect(
-                                        state = hazeState,
-                                        style = HazeDefaults.style(
-                                            backgroundColor = HazeFallbackBgForGrid,
-                                            tint = HazeDefaults.tint(Color.White.copy(alpha = 0.30f)),
-                                            blurRadius = TodayColumnBlur,
-                                        )
-                                    )
-                                }
-                            } else {
-                                Modifier
-                            }
-                        )
                 ) {
-                    // 1. 平涂行底 + 横细线（替代原来逐格描边的方格背景）
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        for (period in 1..periodTable.periodsPerDay) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(periodHeight)
-                            ) {
-                                // 早上/中午/晚上的大节分割线整条删掉了：作息表推出来的
-                                // section 边界会在表上画出三条贯穿全宽的粗横线，把一张
-                                // 轻的表压成四段，配色再淡也救不回来。现在每一行都是
-                                // 同一条 0.5dp 细线，靠课程块的连续色块自己分段。
-                                //
-                                // 节次数字也搬走了（见左侧刻度列）：它在 7 列里各画一遍，
-                                // 91 个数字堆在表上，是这张网格仅剩的噪音源。列内现在只剩线，
-                                // 整列宽度全给课程块。
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .fillMaxWidth()
-                                        .height(0.5.dp)
-                                        .background(FlatGridLine.asGridLine())
-                                )
-                            }
-                        }
-                    }
-
-                    // 2. 竖向列分隔线：比横线更淡，竖线一多就容易糊成灰墙
-                    if (columnIndex < plan.lastIndex) {
+                    val edgeSource = rememberScrollEdgeFadeSource()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .scrollEdgeSource(edgeSource, hazeState)
+                            .verticalScroll(pageScrollState)
+                            .padding(bottom = islandBottomInset())
+                    ) {
+                        // 左侧节次刻度列
+                        //
+                        // 节次数字原来在 7 个日列里各画一遍（7 × 13 = 91 个水印），靠「有课时被卡片
+                        // 盖住」才不至于糊成一片——那本身就是靠遮挡救噪音，越宽的课程块越把刻度吃掉，
+                        // 于是表头第一列常常一个数字都看不到。搬到这里之后：
+                        // 数字只出现一次、永远可见、不与课程块争位置，整列宽度让给七个日列。
+                        //
+                        // 刻度栏本身**不画横线**：行线从右侧的标尺轴才开始往右贯通，刻度区保持干净，
+                        // 眼睛读的是「标尺 + 右侧网格」两块，而不是一块被线切碎的面。
                         Box(
                             modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .width(0.5.dp)
-                                .fillMaxHeight()
-                                .background(FlatGridColumnLine.asGridLine())
-                        )
-                    }
-
-                    // 3. 放假背景水印：该天放假时在对应列背景上半透明呈现放假图标，表明这天放假不上课
-                    if (isHoliday) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
+                                .width(rulerWidth)
+                                .height(totalHeight)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.EventAvailable,
-                                contentDescription = "放假",
-                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f),
-                                modifier = Modifier.size(HolidayWatermarkSize * LocalEffectiveFontScale)
-                            )
-                        }
-                    }
-
-                    // 4. 连堂课色块平铺在对应节次上；撞课的按列宽并排，互不遮挡
-                    placements.forEach { place ->
-                        val slot = place.slot
-                        val exam = examBySlotId[slot.id]
-                        val cWithSlots = if (exam == null) courseMap[slot.courseId] else null
-                        val course = cWithSlots?.course
-                        if (exam != null || course != null) {
-                            val start = slot.startPeriod.coerceIn(1, periodsPerDay)
-                            val end = slot.endPeriod.coerceIn(start, periodsPerDay)
-                            val span = (end - start + 1).coerceAtLeast(1)
-
-                            val topOffset = periodHeight * (start - 1)
-                            val cardHeight = periodHeight * span - 4.dp
-
-                            // 撞课列之间留一条缝，两块颜色才分得开
-                            val gap = if (place.conflicted) ConflictColumnGap else 0.dp
-                            val cellWidth =
-                                (maxWidth - gap * (place.columns - 1)) / place.columns
-                            val left = cellWidth * place.column + gap * place.column
-
-                            val linkedTasks = if (course != null) {
-                                tasks.filter { it.courseId == course.id }
-                            } else {
-                                emptyList()
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                for (period in 1..periodsPerDay) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(periodHeight),
+                                        contentAlignment = Alignment.CenterEnd
+                                    ) {
+                                        Text(
+                                            text = "$period",
+                                            modifier = Modifier.padding(end = 7.dp),
+                                            color = FlatGridNumber.asGridLine(),
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
-
+                            // 标尺轴：刻度与网格之间的分界
+                            //
+                            // 原先它是整表唯一「结构性」的竖线、比列分隔线深一档，这条差异化也去掉了。
+                            // 竖线本来就不承担「说明什么」：左边几串节次数字（FlatGridNumber）已经把
+                            // 「这里是刻度」说清楚了，线只需要把两块区分开。再给线加一档深浅，
+                            // 换来的是一道比左右所有竖线都抢眼的边框，而不是信息。
                             Box(
                                 modifier = Modifier
-                                    .offset(x = left, y = topOffset)
-                                    .width(cellWidth)
-                                    .height(cardHeight)
-                                    .padding(horizontal = 2.dp, vertical = 2.dp)
-                                    .cardRevealAt(
-                                        cardRevealProgress,
-                                        revealOrderBySlotId[slot.startPeriod] ?: 0
+                                    .align(Alignment.TopEnd)
+                                    .width(0.5.dp)
+                                    .fillMaxHeight()
+                                    .background(FlatGridLine.asGridLine())
+                            )
+                        }
+
+                        // 7 Day Columns —— 每一列是这一周里的一个**真实日期**，不是「星期几」
+                        plan.forEachIndexed { columnIndex, dayPlan ->
+                            val isToday = dayPlan.epochDay == today
+                            val isHoliday = dayPlan.offReason == DayOffReason.NO_CLASS ||
+                                dayPlan.offReason == DayOffReason.VACATED
+                            val daySlots = dayPlan.slots
+                            // 这一列的考试：按日期对上，再把钟点换算成节次（考试没有节号）。
+                            val dayExams = remember(exams, dayPlan.epochDay, periodTable) {
+                                exams.filter { examEpochDay(it) == dayPlan.epochDay }
+                                    .mapNotNull { exam ->
+                                        if (exam.startMinute <= 0) return@mapNotNull null
+                                        val span = periodTable.periodSpanOf(exam.startMinute, exam.endMinute)
+                                            ?: return@mapNotNull null
+                                        exam to span
+                                    }
+                            }
+                            // 考试先折成「虚拟时段」，好和课程**一起**过分栏算法 ——
+                            // 同一格里既有课又有考时，它们得并排，不能互相压住。
+                            //
+                            // 虚拟时段的 id 用**负数**：真实的时段 id 是自增正数，不会撞。
+                            val examSlots = remember(dayExams) {
+                                dayExams.mapIndexed { index, (exam, span) ->
+                                    CourseSlotEntity(
+                                        id = (EXAM_SLOT_ID_BASE - index).toLong(),
+                                        courseId = 0L,
+                                        dayOfWeek = dayPlan.dayOfWeek,
+                                        startPeriod = span.first,
+                                        endPeriod = span.last,
+                                        classroom = exam.classroom
                                     )
-                            ) {
-                                if (exam != null) {
-                                    ExamTimetableCell(
-                                        entry = exam,
-                                        periodStart = start,
-                                        periodEnd = end,
-                                        onClick = { onEditExam(exam) },
-                                        conflicted = place.conflicted,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else if (cWithSlots != null && course != null) {
-                                    CourseTimetableCell(
-                                        course = course,
-                                        slot = slot,
-                                        linkedTasks = linkedTasks,
-                                        onClick = { onInspectCourse(cWithSlots) },
-                                        conflicted = place.conflicted,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                }
+                            }
+                            val examBySlotId = remember(dayExams) {
+                                dayExams.mapIndexed { index, pair ->
+                                    (EXAM_SLOT_ID_BASE - index).toLong() to pair.first
+                                }.toMap()
+                            }
+                            // 撞课的课在这里被分好列，后面按列宽摆格子
+                            val placements = remember(daySlots, examSlots) {
+                                layoutDaySlots(daySlots + examSlots)
+                            }
+                            // 入场序号按**节次**排，不按并排列：撞课并排的两块在同一行同一高度，
+                            // 按列排会让它们一个在左上、一个在右下依次亮起，读起来像错位而不是
+                            // 同时出现。所以这里只按 startPeriod 排序，同节次的块拿到同一个序号。
+                            val revealOrderBySlotId = remember(placements) {
+                                placements
+                                    .sortedBy { it.slot.startPeriod }
+                                    .distinctBy { it.slot.startPeriod }
+                                    .mapIndexed { index, place -> place.slot.startPeriod to index }
+                                    .toMap()
+                            }
+
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .weight(1f)
+                                                .height(totalHeight)
+                                                .drawBehind {
+                                                    val strokePx = 0.5.dp.toPx()
+                                                    val rowHeightPx = periodHeight.toPx()
+                                                    for (p in 1..periodRowCount) {
+                                                        val y = rowHeightPx * p - strokePx * 0.5f
+                                                        drawLine(
+                                                            color = gridLineColor,
+                                                            start = Offset(0f, y),
+                                                            end = Offset(size.width, y),
+                                                            strokeWidth = strokePx,
+                                                        )
+                                                    }
+                                                    if (columnIndex < plan.lastIndex) {
+                                                        val x = size.width - strokePx * 0.5f
+                                                        drawLine(
+                                                            color = columnLineColor,
+                                                            start = Offset(x, 0f),
+                                                            end = Offset(x, size.height),
+                                                            strokeWidth = strokePx,
+                                                        )
+                                                    }
+                                                }
+                                                .then(
+                                                    if (isToday) {
+                                                        val todayBase = Modifier.background(TodayColumnTint)
+                                                        if (hazeState == null) {
+                                                            todayBase
+                                                        } else {
+                                                            todayBase.hazeEffect(
+                                                                state = hazeState,
+                                                                style = HazeDefaults.style(
+                                                                    backgroundColor = HazeFallbackBgForGrid,
+                                                                    tint = HazeDefaults.tint(Color.White.copy(alpha = 0.30f)),
+                                                                    blurRadius = TodayColumnBlur,
+                                                                )
+                                                            )
+                                                        }
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                        ) {
+                                            // 横向行线与竖向列分隔线已合并至上方 drawBehind，
+                                            // 减少每周 7×13+6 个 Box 节点以降低翻周首次组合耗时。
+
+                                            // 3. 放假背景水印：该天放假时在对应列背景上半透明呈现放假图标，表明这天放假不上课
+                                if (isHoliday) {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.EventAvailable,
+                                            contentDescription = "放假",
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f),
+                                            modifier = Modifier.size(HolidayWatermarkSize * LocalEffectiveFontScale)
+                                        )
+                                    }
+                                }
+
+                                // 4. 连堂课色块平铺在对应节次上；撞课的按列宽并排，互不遮挡
+                                placements.forEach { place ->
+                                    val slot = place.slot
+                                    val exam = examBySlotId[slot.id]
+                                    val cWithSlots = if (exam == null) courseMap[slot.courseId] else null
+                                    val course = cWithSlots?.course
+                                    if (exam != null || course != null) {
+                                        val start = slot.startPeriod.coerceIn(1, periodsPerDay)
+                                        val end = slot.endPeriod.coerceIn(start, periodsPerDay)
+                                        val span = (end - start + 1).coerceAtLeast(1)
+
+                                        val topOffset = periodHeight * (start - 1)
+                                        val cardHeight = periodHeight * span - 4.dp
+
+                                        // 撞课列之间留一条缝，两块颜色才分得开
+                                        val gap = if (place.conflicted) ConflictColumnGap else 0.dp
+                                        val cellWidth =
+                                            (maxWidth - gap * (place.columns - 1)) / place.columns
+                                        val left = cellWidth * place.column + gap * place.column
+
+                                        val linkedTasks = if (course != null) {
+                                            tasksByCourseId[course.id].orEmpty()
+                                        } else {
+                                            emptyList()
+                                        }
+
+                                        Box(
+                                            modifier = Modifier
+                                                .offset(x = left, y = topOffset)
+                                                .width(cellWidth)
+                                                .height(cardHeight)
+                                                .padding(horizontal = 2.dp, vertical = 2.dp)
+                                                .cardRevealAt(
+                                                    cardRevealProgress,
+                                                    revealOrderBySlotId[slot.startPeriod] ?: 0
+                                                )
+                                        ) {
+                                            if (exam != null) {
+                                                ExamTimetableCell(
+                                                    entry = exam,
+                                                    periodStart = start,
+                                                    periodEnd = end,
+                                                    onClick = { onEditExam(exam) },
+                                                    conflicted = place.conflicted,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else if (cWithSlots != null && course != null) {
+                                                CourseTimetableCell(
+                                                    course = course,
+                                                    slot = slot,
+                                                    linkedTasks = linkedTasks,
+                                                    onClick = { onInspectCourse(cWithSlots) },
+                                                    conflicted = place.conflicted,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 5. 当日列当前时刻指示线（不在作息时段内不画）
+                                if (isToday) {
+                                    val nowCal = AppZone.calendar()
+                                    val nowMinute = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
+                                    currentPeriodOffset(periodTable, nowMinute)?.let { periodPos ->
+                                        Box(
+                                            modifier = Modifier
+                                                .offset(y = periodHeight * periodPos)
+                                                .fillMaxWidth()
+                                                .height(1.5.dp)
+                                                .background(LimeGreenOnLight.copy(alpha = 0.7f))
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+
+                    // 滚过之后，网格在周几表头下缘化开；回到顶部收干净。
+                    ScrollEdgeFade(
+                        scrollState = pageScrollState,
+                        source = edgeSource,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
                 }
             }
+        }
         }
     }
     }
@@ -1477,9 +1710,12 @@ fun DayTimelineView13(
     onInspectCourse: (CourseWithSlots) -> Unit,
     /** 点考试卡 → 打开考试编辑弹层。 */
     onEditExam: (ExamEntry) -> Unit,
+    scrollToTopRequest: Int = 0,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
-    val courseMap = coursesWithSlots.associateBy { it.course.id }
+    ScrollToTopEffect(scrollToTopRequest) { listState.animateScrollToItem(0) }
+    val courseMap = remember(coursesWithSlots) { coursesWithSlots.associateBy { it.course.id } }
     // 只跟着课表本身重算；「还有 X 小时 X 分」在每次重组时现算，不跟着这里缓存，
     // 否则从别的页面切回来会一直显示旧倒计时。
     val groups = remember(slots, resolver, weeksBySlotId, exams, periodTable) {
@@ -1489,12 +1725,26 @@ fun DayTimelineView13(
 
     if (groups.isEmpty()) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-                text = "接下来两周没有排课",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
+            Column(
+                modifier = Modifier
+                    .glassSurface(shape = RoundedCornerShape(18.dp))
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "接下来两周没有排课",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "可在「周课表」查看其他周次，或在「更多」中同步课表",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
         return
     }
@@ -1502,84 +1752,107 @@ fun DayTimelineView13(
     val cardRevealProgress = LocalCardRevealProgress.current
     val compactStatus = LocalEffectiveFontScale > 1.3f
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 2.dp, bottom = islandBottomInset())
-    ) {
-        groups.forEachIndexed { groupIndex, group ->
-            item(key = "day_${group.dayOffset}") {
-                Column {
-                    Text(
-                        text = daySeparatorLabel(
-                            group,
-                            now,
-                            periodTable,
-                            resolver,
-                            compact = compactStatus
-                        ),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        // 两行：16sp 的「今日 · 下节课还有 7 小时 34 分 开始」
-                        // 在系统字号 2.0 时一行放不下，单行会截成前半句。
-                        // 基准字号下它本来就只占一行。
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(CardBlockGap))
+    Box(modifier = modifier.fillMaxSize()) {
+        val hazeState = LocalGlassHazeState.current
+        val edgeSource = rememberScrollEdgeFadeSource()
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .scrollEdgeSource(edgeSource, hazeState),
+            contentPadding = PaddingValues(top = 2.dp, bottom = islandBottomInset())
+        ) {
+            groups.forEachIndexed { groupIndex, group ->
+                item(key = "day_${group.dayOffset}", contentType = "day_header") {
+                    Column {
+                        val isCustomWp = LocalWallpaperIsCustom.current
+                        Text(
+                            text = daySeparatorLabel(
+                                group,
+                                now,
+                                periodTable,
+                                resolver,
+                                compact = compactStatus
+                            ),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            // 两行：16sp 的「今日 · 下节课还有 7 小时 34 分 开始」
+                            // 在系统字号 2.0 时一行放不下，单行会截成前半句。
+                            // 基准字号下它本来就只占一行。
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (isCustomWp) {
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.White.copy(alpha = 0.58f))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(CardBlockGap))
+                    }
                 }
-            }
-            // 当天的课与考试**混在一条时间线上**（见 [mergeDayItems]）：
-            // 课按节次折算成钟点，考试本来就有钟点，混完再排序。
-            group.items.forEachIndexed { itemIndex, dayItem ->
-                // key 必须带前缀：课程与考试在**同一个** LazyColumn 里，
-                // 裸 id 会让时段 id 与考试 id 撞进同一个 key 命名空间，直接闪退。
-                item(key = dayItem.lazyKey(group.dayOffset)) {
-                    // 入场序号要跨分组累计，才是从整页最上面一路数下来。
-                    // 用 `groups.take(groupIndex).sumOf { … }` 而不是外面挂一个
-                    // 累加计数器：LazyColumn 的 item 内容是**懒执行**的，捕获的
-                    // 计数器在滚动时被后续 item 复用，会算到越滚越大的序号。
-                    val revealOrder = groups
-                        .take(groupIndex)
-                        .sumOf { it.items.size } + itemIndex
+                // 当天的课与考试**混在一条时间线上**（见 [mergeDayItems]）：
+                // 课按节次折算成钟点，考试本来就有钟点，混完再排序。
+                group.items.forEachIndexed { itemIndex, dayItem ->
+                    // key 必须带前缀：课程与考试在**同一个** LazyColumn 里，
+                    // 裸 id 会让时段 id 与考试 id 撞进同一个 key 命名空间，直接闪退。
+                    item(key = dayItem.lazyKey(group.dayOffset)) {
+                        // 入场序号要跨分组累计，才是从整页最上面一路数下来。
+                        // 用 `groups.take(groupIndex).sumOf { … }` 而不是外面挂一个
+                        // 累加计数器：LazyColumn 的 item 内容是**懒执行**的，捕获的
+                        // 计数器在滚动时被后续 item 复用，会算到越滚越大的序号。
+                        val revealOrder = groups
+                            .take(groupIndex)
+                            .sumOf { it.items.size } + itemIndex
 
-                    when (dayItem) {
-                        is DayItem.SlotItem -> {
-                            val slot = dayItem.slot
-                            val cWithSlots = courseMap[slot.courseId]
-                            val course = cWithSlots?.course
-                            if (course != null) {
-                                ScheduleCourseCard(
-                                    courseWithSlots = cWithSlots,
-                                    slot = slot,
-                                    periodTable = periodTable,
-                                    onInspectCourse = { onInspectCourse(cWithSlots) },
+                        when (dayItem) {
+                            is DayItem.SlotItem -> {
+                                val slot = dayItem.slot
+                                val cWithSlots = courseMap[slot.courseId]
+                                val course = cWithSlots?.course
+                                if (course != null) {
+                                    ScheduleCourseCard(
+                                        courseWithSlots = cWithSlots,
+                                        slot = slot,
+                                        periodTable = periodTable,
+                                        onInspectCourse = { onInspectCourse(cWithSlots) },
+                                        modifier = Modifier.cardRevealAt(cardRevealProgress, revealOrder)
+                                    )
+                                    Spacer(modifier = Modifier.height(CardListGap))
+                                }
+                            }
+                            is DayItem.ExamItem -> {
+                                // 点考试卡 → **编辑考试**（本地可改考场 / 座位 / 时刻）。
+                                // 不是跳去课程详情：考试卡上的信息是**考试**的，
+                                // 而用户点它多半是因为「座位号没公布，我要自己补一个」。
+                                ExamCard(
+                                    entry = dayItem.entry,
+                                    now = now,
+                                    onClick = { onEditExam(dayItem.entry) },
                                     modifier = Modifier.cardRevealAt(cardRevealProgress, revealOrder)
                                 )
                                 Spacer(modifier = Modifier.height(CardListGap))
                             }
                         }
-                        is DayItem.ExamItem -> {
-                            // 点考试卡 → **编辑考试**（本地可改考场 / 座位 / 时刻）。
-                            // 不是跳去课程详情：考试卡上的信息是**考试**的，
-                            // 而用户点它多半是因为「座位号没公布，我要自己补一个」。
-                            ExamCard(
-                                entry = dayItem.entry,
-                                now = now,
-                                onClick = { onEditExam(dayItem.entry) },
-                                modifier = Modifier.cardRevealAt(cardRevealProgress, revealOrder)
-                            )
-                            Spacer(modifier = Modifier.height(CardListGap))
-                        }
                     }
                 }
             }
+            item(key = "tail") {
+                Spacer(modifier = Modifier.height(CardBlockGap))
+            }
         }
-        item(key = "tail") {
-            Spacer(modifier = Modifier.height(CardBlockGap))
-        }
+
+        // 滚过之后，列表在分段控件下缘化开；回到顶部收干净。
+        ScrollEdgeFade(
+            listState = listState,
+            source = edgeSource,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
     }
 }
 

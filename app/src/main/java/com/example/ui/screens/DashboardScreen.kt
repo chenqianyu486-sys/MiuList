@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -28,6 +29,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.lazy.LazyRow
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.FlipCameraAndroid
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material3.Button
@@ -49,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +66,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import com.example.ui.theme.cardRevealAt
+import com.example.ui.theme.LocalGlassHazeState
+import com.example.ui.theme.ScrollEdgeFade
+import com.example.ui.theme.rememberScrollEdgeFadeSource
+import com.example.ui.theme.scrollEdgeSource
+import com.example.ui.theme.ScrollToTopEffect
 import com.example.ui.theme.rememberScrollRevealEnabled
 import com.example.ui.theme.scrollRevealAt
 import androidx.compose.ui.platform.LocalConfiguration
@@ -136,8 +145,11 @@ import com.example.ui.theme.typeScaleFor
 import com.example.ui.theme.WindowWidthClass
 import com.example.ui.theme.rememberWindowWidthClass
 import com.example.ui.theme.HeroDateMaxSpCompact
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.example.ui.theme.LimeGreenOnLight
 import com.example.ui.theme.LocalEffectiveFontScale
-import com.example.ui.theme.LocalEffectiveFontScale
+import com.example.ui.theme.expandedTouchTarget
 import com.example.ui.theme.cardHeightAnchor
 import com.example.ui.theme.measureTextHeight
 import com.example.ui.theme.measureTextSize
@@ -455,6 +467,9 @@ fun DashboardScreen(
      * 每次进来换一个新值，列表据此滚到今日课程那一段；0 = 不滚动。
      */
     focusTodayCoursesRequest: Long = 0L,
+    /** 再点一次浮岛上的「总览」时 +1：滚回顶部。 */
+    scrollToTopRequest: Int = 0,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val todayCalendar = remember { todayCalendar() }
@@ -644,7 +659,11 @@ fun DashboardScreen(
 
     // 弹窗这条路：开着就先冻上；关掉之后等一拍再判断（信号紧跟着状态更新发出，
     // 立刻解冻等于把刚冻好的表扔掉）。与清单页同一个理由。
-    LaunchedEffect(state.confirmingTaskComplete) {
+    LaunchedEffect(state.confirmingTaskComplete, state.currentTab) {
+        if (state.currentTab != com.example.ui.viewmodel.NavigationTab.DASHBOARD) {
+            if (exitingIds.isEmpty()) frozenTasks = null
+            return@LaunchedEffect
+        }
         if (state.confirmingTaskComplete != null) {
             if (frozenTasks == null) frozenTasks = pendingTasks
         } else {
@@ -657,7 +676,8 @@ fun DashboardScreen(
 
     // 离场只由「真的勾上了」的信号起步。只演这张表里真有的那一条——
     // 否则那个 id 永远等不到演完的回调，冻结表就再也不会放行。
-    LaunchedEffect(state.pendingCompletions) {
+    LaunchedEffect(state.pendingCompletions, state.currentTab) {
+        if (state.currentTab != com.example.ui.viewmodel.NavigationTab.DASHBOARD) return@LaunchedEffect
         val pending = state.pendingCompletions
         if (pending.isEmpty()) return@LaunchedEffect
         onConsumeCompletions(pending.map { it.taskId })
@@ -788,9 +808,9 @@ fun DashboardScreen(
 
     val cardRevealProgress = LocalCardRevealProgress.current
 
-    // 滚动浮现（淡入 + 轻微放大）要读列表的滚动位置，所以得有 listState。
-    val listState = rememberLazyListState()
+    // 滚动浮现（淡入 + 轻微放大）要读列表的滚动位置，listState 支持从外层提升以在切 Tab 后保活滚动位置。
     val scrollRevealEnabled = rememberScrollRevealEnabled(listState)
+    ScrollToTopEffect(scrollToTopRequest) { listState.animateScrollToItem(0) }
 
     // 从上课提醒进来时滚到「今日课程」：主卡之后的第一段就是它（下标 1）。
     // 不按内容算下标：今日有课 / 没课只是 item 内部的分支，段头位置不变。
@@ -808,808 +828,834 @@ fun DashboardScreen(
     // 今天的条目里课与考试**混在一起**，所以条数是一起算的。
     val taskOrderBase = courseOrderBase + todayItems.size
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = PageHInset),
-        verticalArrangement = Arrangement.spacedBy(CardBlockGap),
-        // 底部给浮岛导航留出收尾空间，内容本身仍会滚到岛底下被毛玻璃糊住
-        contentPadding = PaddingValues(bottom = islandBottomInset())
-    ) {
-        item {
-            Spacer(modifier = Modifier.height(6.dp))
+    Box(modifier = modifier.fillMaxSize()) {
+        val hazeState = LocalGlassHazeState.current
+        val edgeSource = rememberScrollEdgeFadeSource()
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .scrollEdgeSource(edgeSource, hazeState)
+                .padding(horizontal = PageHInset),
+            verticalArrangement = Arrangement.spacedBy(CardBlockGap),
+            // 底部给浮岛导航留出收尾空间，内容本身仍会滚到岛底下被毛玻璃糊住
+            contentPadding = PaddingValues(bottom = islandBottomInset())
+        ) {
+            item {
+                Spacer(modifier = Modifier.height(6.dp))
 
-            var isHeroFlipped by rememberSaveable { mutableStateOf(false) }
-            // 主卡是双面的：正面是日期与天气，背面是学在浙大待交的作业。
-            // 翻面靠**点卡片本身**：正面点一下翻过去，背面点一下翻回来。
-            val heroFlipRotation by animateFloatAsState(
-                targetValue = if (isHeroFlipped) 180f else 0f,
-                animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
-                label = "hero_flip_rotation"
-            )
+                var isHeroFlipped by rememberSaveable { mutableStateOf(false) }
+                // 主卡是双面的：正面是日期与天气，背面是学在浙大待交的作业。
+                // 翻面靠**点卡片本身**：正面点一下翻过去，背面点一下翻回来。
+                val heroFlipState = animateFloatAsState(
+                    targetValue = if (isHeroFlipped) 180f else 0f,
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
+                    label = "hero_flip_rotation"
+                )
+                val showHeroFront by remember {
+                    derivedStateOf { heroFlipState.value <= 90f }
+                }
 
-            // Semester Overview & Progress Hero Card (3D Flip: 正面=日期天气，反面=学在浙大待交作业)
-            // 正反两面用同一个 heroHeight（见上方计算），翻转过程中高度绝对一致，
-            // 下方列表不会跳。基准字号下它仍然是 140.dp。
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(heroHeight)
-                    .cardRevealAt(cardRevealProgress, 0)
-                    .testTag("dashboard_semester_card")
-                    .graphicsLayer {
-                        rotationY = heroFlipRotation
-                        cameraDistance = 14f * density
-                    },
-                shape = MiuSurface.HeroShape,
-                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-            ) {
-                if (heroFlipRotation <= 90f) {
-                    // 正面：日期与天气卡片（点击卡片主体翻转至背面学在浙大）。
-                    // 浅色壁纸不铺白衬底，只保留原来那层 10% 白玻璃；
-                    // 深色壁纸才按亮度把衬底推到 0.90，保证日期和正文读得出来。
-                    //
-                    // 用 BoxWithConstraints 是为了拿到主卡内容区的**实际宽度**：
-                    // 日期字号要按左列实际能放多宽来选档（见 heroDateFontSize），
-                    // 写死一个值在窄屏上必然放不下。
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(MiuSurface.HeroShape)
-                            .wallpaperBlur()
-                            .glassSurface(
-                                shape = MiuSurface.HeroShape,
-                                tint = Color.White,
-                                tintAlpha = 0.10f,
-                                baseCoatAlpha = heroBase,
-                                blurRadius = 0.dp
-                            )
-                            .clickable(
-                                indication = null,
-                                interactionSource = remember { MutableInteractionSource() }
-                            ) {
-                                isHeroFlipped = true
-                            }
-                            .padding(
-                                horizontal = 18.dp,
-                                // 垂直内边距随字号放大：字大了，卡里的呼吸也要跟着大。
-                                vertical = HeroCardPaddingV * LocalEffectiveFontScale
-                            ),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        // 卡内实际拿到的宽度，用来复核「这句字放不放得下」。
-                        // 排法与字号在外面按同源的宽度定好了（见上），
-                        // 这里只用实际宽度做最后一次确认。
-                        val actualDateColumnWidth = heroDateColumnWidth(
-                            innerWidth = maxWidth,
-                            layout = heroLayout
-                        )
-                        // 档位按**实际列宽**再修一道。
+                // Semester Overview & Progress Hero Card (3D Flip: 正面=日期天气，反面=学在浙大待交作业)
+                // 正反两面用同一个 heroHeight（见上方计算），翻转过程中高度绝对一致，
+                // 下方列表不会跳。基准字号下它仍然是 140.dp。
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(heroHeight)
+                        .cardRevealAt(cardRevealProgress, 0)
+                        .testTag("dashboard_semester_card")
+                        .graphicsLayer {
+                            rotationY = heroFlipState.value
+                            cameraDistance = 14f * density
+                        },
+                    shape = MiuSurface.HeroShape,
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                ) {
+                    if (showHeroFront) {
+                        // 正面：日期与天气卡片（点击卡片主体翻转至背面学在浙大）。
+                        // 浅色壁纸不铺白衬底，只保留原来那层 10% 白玻璃；
+                        // 深色壁纸才按亮度把衬底推到 0.90，保证日期和正文读得出来。
                         //
-                        // 为什么不能信外面的估算值：估算的列宽（卡外算的）与
-                        // 卡内的实际列宽可能差 1dp（实测 332dp 上是 237.0 vs 236.1），
-                        // 而 22.sp 那句日期的实测宽是 236.59 —— 正好卡在两者之间。
-                        // 这时候「放不放得下」的判定就成了掷硬币：估得下、实际放不下，
-                        // 日期就直接从完整写法跳成「只有月日和星期」。
-                        //
-                        // 修法是**按实际列宽降一档字号**：
-                        // 宁可字号小一点，也保住完整日期
-                        // （原则见 Responsive.kt：读不出星期几比字号小一点更糟）。
-                        val dateTier = heroDateTierWithMeasuredFit(
-                            startTier = dateFontSize.value,
-                            text = todayDateStr,
-                            columnWidth = actualDateColumnWidth
-                        )
-                        val actualDateStyle = heroDateStyle(dateTier.sp)
-                        // 字号降到最小档之后如果还放不下，就**降信息密度**：
-                        // 完整日期 → 月日 + 短星期 → 只有月日。三档都按实际渲染宽度
-                        // 量过再选，仍然放不下才交给省略号。
-                        val dateText = when {
-                            measureTextSize(todayDateStr, actualDateStyle).width <= actualDateColumnWidth ->
-                                todayDateStr
-                            measureTextSize(compactDateStr, actualDateStyle).width <= actualDateColumnWidth ->
-                                compactDateStr
-                            measureTextSize(shortDateStr, actualDateStyle).width <= actualDateColumnWidth ->
-                                shortDateStr
-                            else -> todayDateStr
-                        }
-                        if (heroStacked) {
-                            // 上下两段：**缩字救不了时的兜底**。
-                            //
-                            // 常态是并排 —— 日期按左列宽度降档即可，整页版式一个字不改。
-                            // 只有当日期缩到最小档（14.sp）仍放不下（窄屏 + 用户把系统字号
-                            // 放大，或任何宽度上的极端字号），才把天气挪到第二段。
-                            //
-                            // 为什么值得多这一行：并排时日期列是 `W − 168`，
-                            // 而最小档 14.sp × 有效缩放 2.0 = 296dp，320dp 的屏上
-                            // 左列只有 152dp —— 差着一倍多，缩字救不了，只能改版式。
-                            //
-                            // 挪到第二段之后日期拿整行宽度（`W − 48`），
-                            // 天气那一行同时变宽：那句「杭州 · 空气轻度污染 138」
-                            // 在 272dp 里不会再被 Ellipsis 截掉指数。
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                HeroMetaColumn(
-                                    weekText = "第 ${state.currentWeek} 周",
-                                    termText = state.semester?.name?.ifBlank { null } ?: "本学期",
-                                    dateText = dateText,
-                                    dateStyle = actualDateStyle,
-                                    metaText = "${state.courses.size} 门课 · $weekHoursText",
-                                    onOpenWeekPicker = onOpenWeekPicker,
-                                    modifier = Modifier.fillMaxWidth()
+                        // 用 BoxWithConstraints 是为了拿到主卡内容区的**实际宽度**：
+                        // 日期字号要按左列实际能放多宽来选档（见 heroDateFontSize），
+                        // 写死一个值在窄屏上必然放不下。
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(MiuSurface.HeroShape)
+                                .wallpaperBlur()
+                                .glassSurface(
+                                    shape = MiuSurface.HeroShape,
+                                    tint = Color.White,
+                                    tintAlpha = 0.10f,
+                                    baseCoatAlpha = heroBase,
+                                    blurRadius = 0.dp
                                 )
-                                Spacer(modifier = Modifier.height(heroStripGap()))
-                                WeatherBlock(
-                                    state = state.weather,
-                                    hourOfDay = AppZone.hourOfDayNow(),
-                                    layout = WeatherLayout.STRIP,
-                                    aqiStandard = state.aqiStandard,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = if (heroWide) {
-                                    // 宽屏两栏：**居中**并排，中间留一道固定间距。
-                                    // 原来这里是 SpaceBetween，把天气甩到天边，
-                                    // 656dp 的内容列上那个空洞能有 255dp ——
-                                    // 读起来像坏了，而不是像宽。
-                                    Arrangement.spacedBy(HeroWideGap, Alignment.CenterHorizontally)
-                                } else {
-                                    Arrangement.SpaceBetween
+                                .clickable(
+                                    indication = null,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    onClickLabel = "查看学在浙大待交作业"
+                                ) {
+                                    isHeroFlipped = true
                                 }
-                            ) {
-                                HeroMetaColumn(
-                                    weekText = "第 ${state.currentWeek} 周",
-                                    termText = state.semester?.name?.ifBlank { null } ?: "本学期",
-                                    dateText = dateText,
-                                    dateStyle = actualDateStyle,
-                                    metaText = "${state.courses.size} 门课 · $weekHoursText",
-                                    onOpenWeekPicker = onOpenWeekPicker,
-                                    modifier = if (heroWide) {
-                                        Modifier.widthIn(max = HeroWideMetaMax)
-                                    } else {
-                                        Modifier.weight(1f)
-                                    }
-                                )
-                                if (!heroWide) {
-                                    Spacer(modifier = Modifier.width(HeroWeatherGap))
-                                }
-                                WeatherBlock(
-                                    state = state.weather,
-                                    hourOfDay = AppZone.hourOfDayNow(),
-                                    layout = WeatherLayout.COLUMN,
-                                    blockWidth = heroLayout.weatherWidth,
-                                    aqiStandard = state.aqiStandard
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    // 背面：学在浙大待交作业卡片（抵消 180° 水平翻转，恢复正向文字渲染）
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(MiuSurface.HeroShape)
-                            .wallpaperBlur()
-                            .glassSurface(
-                                shape = MiuSurface.HeroShape,
-                                tint = Color.White,
-                                tintAlpha = 0.10f,
-                                baseCoatAlpha = heroBase,
-                                blurRadius = 0.dp
-                            )
-                            .graphicsLayer {
-                                rotationY = 180f
-                            }
-                            .clickable(
-                                indication = null,
-                                interactionSource = remember { MutableInteractionSource() }
-                            ) {
-                                isHeroFlipped = false
-                            }
-                            .padding(
-                                horizontal = 18.dp,
-                                vertical = HeroCardPaddingV * LocalEffectiveFontScale
-                            )
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.SpaceBetween
+                                .padding(
+                                    horizontal = 18.dp,
+                                    // 垂直内边距随字号放大：字大了，卡里的呼吸也要跟着大。
+                                    vertical = HeroCardPaddingV * LocalEffectiveFontScale
+                                ),
+                            contentAlignment = Alignment.CenterStart
                         ) {
-                            // 第一行：标题栏（点击本行任意空白翻回天气卡片）
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            // 徽标是固定盒子：它跟「学在浙大」那行字并排，
-                                            // 字放大时徽标要跟着大，否则它缩成一个小点。
-                                            .size(HeroTodoLogoSize.scaledWithText())
-                                            .clip(CircleShape)
-                                            // 玻璃面一律不描边：白边压在浅色面上只会比面更亮，
-                                            // 读出来就是一圈白边。这颗徽标靠底色自己认。
-                                            .background(TeaColor),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.School,
-                                            contentDescription = null,
-                                            tint = TeaOnColor,
-                                            modifier = Modifier.size(15.dp.scaledWithText())
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "学在浙大",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface
+                            // 卡内实际拿到的宽度，用来复核「这句字放不放得下」。
+                            // 排法与字号在外面按同源的宽度定好了（见上），
+                            // 这里只用实际宽度做最后一次确认。
+                            val actualDateColumnWidth = heroDateColumnWidth(
+                                innerWidth = maxWidth,
+                                layout = heroLayout
+                            )
+                            // 档位按**实际列宽**再修一道。
+                            //
+                            // 为什么不能信外面的估算值：估算的列宽（卡外算的）与
+                            // 卡内的实际列宽可能差 1dp（实测 332dp 上是 237.0 vs 236.1），
+                            // 而 22.sp 那句日期的实测宽是 236.59 —— 正好卡在两者之间。
+                            // 这时候「放不放得下」的判定就成了掷硬币：估得下、实际放不下，
+                            // 日期就直接从完整写法跳成「只有月日和星期」。
+                            //
+                            // 修法是**按实际列宽降一档字号**：
+                            // 宁可字号小一点，也保住完整日期
+                            // （原则见 Responsive.kt：读不出星期几比字号小一点更糟）。
+                            val dateTier = heroDateTierWithMeasuredFit(
+                                startTier = dateFontSize.value,
+                                text = todayDateStr,
+                                columnWidth = actualDateColumnWidth
+                            )
+                            val actualDateStyle = heroDateStyle(dateTier.sp)
+                            // 字号降到最小档之后如果还放不下，就**降信息密度**：
+                            // 完整日期 → 月日 + 短星期 → 只有月日。三档都按实际渲染宽度
+                            // 量过再选，仍然放不下才交给省略号。
+                            val dateText = when {
+                                measureTextSize(todayDateStr, actualDateStyle).width <= actualDateColumnWidth ->
+                                    todayDateStr
+                                measureTextSize(compactDateStr, actualDateStyle).width <= actualDateColumnWidth ->
+                                    compactDateStr
+                                measureTextSize(shortDateStr, actualDateStyle).width <= actualDateColumnWidth ->
+                                    shortDateStr
+                                else -> todayDateStr
+                            }
+                            if (heroStacked) {
+                                // 上下两段：**缩字救不了时的兜底**。
+                                //
+                                // 常态是并排 —— 日期按左列宽度降档即可，整页版式一个字不改。
+                                // 只有当日期缩到最小档（14.sp）仍放不下（窄屏 + 用户把系统字号
+                                // 放大，或任何宽度上的极端字号），才把天气挪到第二段。
+                                //
+                                // 为什么值得多这一行：并排时日期列是 `W − 168`，
+                                // 而最小档 14.sp × 有效缩放 2.0 = 296dp，320dp 的屏上
+                                // 左列只有 152dp —— 差着一倍多，缩字救不了，只能改版式。
+                                //
+                                // 挪到第二段之后日期拿整行宽度（`W − 48`），
+                                // 天气那一行同时变宽：那句「杭州 · 空气轻度污染 138」
+                                // 在 272dp 里不会再被 Ellipsis 截掉指数。
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    HeroMetaColumn(
+                                        weekText = "第 ${state.currentWeek} 周",
+                                        termText = state.semester?.name?.ifBlank { null } ?: "本学期",
+                                        dateText = dateText,
+                                        dateStyle = actualDateStyle,
+                                        metaText = "${state.courses.size} 门课 · $weekHoursText",
+                                        onOpenWeekPicker = onOpenWeekPicker,
+                                        modifier = Modifier.fillMaxWidth()
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    val todoCount = state.coursesTodoList.size
-                                    val badgeText = if (!state.hasZjuCredentials) "未绑定"
-                                        else if (state.isCoursesTodoLoading) "刷新中..."
-                                        else if (!state.coursesTodoError.isNullOrBlank()) "同步失败"
-                                        else if (todoCount > 0) "$todoCount 篇待交"
-                                        else "已交清"
-                                    val badgeColor = if (!state.hasZjuCredentials) TextSecondary
-                                        else if (state.isCoursesTodoLoading) MaterialTheme.colorScheme.primary
-                                        else if (!state.coursesTodoError.isNullOrBlank()) MaterialTheme.colorScheme.error
-                                        else if (todoCount > 0) MaterialTheme.colorScheme.primary
-                                        else TextSecondary
-                                    val badgeBg = if (!state.hasZjuCredentials) MaterialTheme.colorScheme.surfaceVariant
-                                        else if (state.isCoursesTodoLoading) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                                        else if (!state.coursesTodoError.isNullOrBlank()) MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
-                                        else if (todoCount > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                                        else MaterialTheme.colorScheme.surfaceVariant
-
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(badgeBg)
-                                            .padding(
-                                                horizontal = 7.dp,
-                                                vertical = HeroTodoBadgePadV.scaledWithText()
-                                            )
-                                    ) {
-                                        Text(
-                                            text = badgeText,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = badgeColor,
-                                            fontSize = HeroTodoBadgeFontSize
-                                        )
-                                    }
+                                    Spacer(modifier = Modifier.height(heroStripGap()))
+                                    WeatherBlock(
+                                        state = state.weather,
+                                        hourOfDay = AppZone.hourOfDayNow(),
+                                        layout = WeatherLayout.STRIP,
+                                        aqiStandard = state.aqiStandard,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
                                 }
-
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    val updateText = remember(state.coursesTodoLastUpdated) {
-                                        formatLastUpdatedTime(state.coursesTodoLastUpdated)
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = if (heroWide) {
+                                        // 宽屏两栏：**居中**并排，中间留一道固定间距。
+                                        // 原来这里是 SpaceBetween，把天气甩到天边，
+                                        // 656dp 的内容列上那个空洞能有 255dp ——
+                                        // 读起来像坏了，而不是像宽。
+                                        Arrangement.spacedBy(HeroWideGap, Alignment.CenterHorizontally)
+                                    } else {
+                                        Arrangement.SpaceBetween
                                     }
-                                    if (updateText.isNotBlank()) {
-                                        Text(
-                                            text = updateText,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary,
-                                            fontSize = 10.5.sp
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                    }
-
-                                    // 一键刷新按钮（带加载旋转动效）
-                                    val infiniteTransition = rememberInfiniteTransition(label = "courses_todo_spin")
-                                    val spinAngle by infiniteTransition.animateFloat(
-                                        initialValue = 0f,
-                                        targetValue = 360f,
-                                        animationSpec = infiniteRepeatable(
-                                            animation = tween(900, easing = LinearEasing),
-                                            repeatMode = RepeatMode.Restart
-                                        ),
-                                        label = "courses_todo_spin_angle"
+                                ) {
+                                    HeroMetaColumn(
+                                        weekText = "第 ${state.currentWeek} 周",
+                                        termText = state.semester?.name?.ifBlank { null } ?: "本学期",
+                                        dateText = dateText,
+                                        dateStyle = actualDateStyle,
+                                        metaText = "${state.courses.size} 门课 · $weekHoursText",
+                                        onOpenWeekPicker = onOpenWeekPicker,
+                                        modifier = if (heroWide) {
+                                            Modifier.widthIn(max = HeroWideMetaMax)
+                                        } else {
+                                            Modifier.weight(1f)
+                                        }
                                     )
-
-                                    Box(
-                                        modifier = Modifier
-                                            .size(HeroTodoRefreshSize)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
-                                            .clickable(
-                                                indication = null,
-                                                interactionSource = remember { MutableInteractionSource() }
-                                            ) {
-                                                onRefreshCoursesTodo()
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Refresh,
-                                            contentDescription = "一键刷新",
-                                            tint = if (state.isCoursesTodoLoading) MaterialTheme.colorScheme.primary else TextSecondary,
-                                            modifier = Modifier
-                                                .size(16.dp)
-                                                .graphicsLayer {
-                                                    if (state.isCoursesTodoLoading) {
-                                                        rotationZ = spinAngle
-                                                    }
-                                                }
-                                        )
+                                    if (!heroWide) {
+                                        Spacer(modifier = Modifier.width(HeroWeatherGap))
                                     }
+                                    WeatherBlock(
+                                        state = state.weather,
+                                        hourOfDay = AppZone.hourOfDayNow(),
+                                        layout = WeatherLayout.COLUMN,
+                                        blockWidth = heroLayout.weatherWidth,
+                                        aqiStandard = state.aqiStandard
+                                    )
                                 }
                             }
-
-                            // 第二行：横向待办小卡片栏 (按 DDL 顺序从左往右滑动)
-                            if (!state.hasZjuCredentials) {
+                            // 极轻的翻面暗示角标：不加框不抢视觉重心，让新用户知道主卡可翻转至学在浙大待交作业。
+                            Icon(
+                                imageVector = Icons.Outlined.FlipCameraAndroid,
+                                contentDescription = null,
+                                tint = TextSecondary.copy(alpha = 0.42f),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(13.dp)
+                            )
+                        }
+                    } else {
+                        // 背面：学在浙大待交作业卡片（抵消 180° 水平翻转，恢复正向文字渲染）
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(MiuSurface.HeroShape)
+                                .wallpaperBlur()
+                                .glassSurface(
+                                    shape = MiuSurface.HeroShape,
+                                    tint = Color.White,
+                                    tintAlpha = 0.10f,
+                                    baseCoatAlpha = heroBase,
+                                    blurRadius = 0.dp
+                                )
+                                .graphicsLayer {
+                                    rotationY = 180f
+                                }
+                                .clickable(
+                                    indication = null,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    onClickLabel = "返回今日总览"
+                                ) {
+                                    isHeroFlipped = false
+                                }
+                                .padding(
+                                    horizontal = 18.dp,
+                                    vertical = HeroCardPaddingV * LocalEffectiveFontScale
+                                )
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                // 第一行：标题栏（点击本行任意空白翻回天气卡片）
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = HeroTodoMiniCardMinHeight.scaledWithText())
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                                        .padding(horizontal = 14.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(
-                                        text = "尚未绑定浙大账号，无法同步作业",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Button(
-                                        onClick = onOpenQuickLoginDialog,
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.heightIn(min = 32.dp)
-                                    ) {
-                                        Text("填写学号密码", fontSize = 11.5.sp)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier
+                                                // 徽标是固定盒子：它跟「学在浙大」那行字并排，
+                                                // 字放大时徽标要跟着大，否则它缩成一个小点。
+                                                .size(HeroTodoLogoSize.scaledWithText())
+                                                .clip(CircleShape)
+                                                // 玻璃面一律不描边：白边压在浅色面上只会比面更亮，
+                                                // 读出来就是一圈白边。这颗徽标靠底色自己认。
+                                                .background(TeaColor),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.School,
+                                                contentDescription = null,
+                                                tint = TeaOnColor,
+                                                modifier = Modifier.size(15.dp.scaledWithText())
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "学在浙大",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        val todoCount = state.coursesTodoList.size
+                                        val badgeText = if (!state.hasZjuCredentials) "未绑定"
+                                            else if (state.isCoursesTodoLoading) "刷新中..."
+                                            else if (!state.coursesTodoError.isNullOrBlank()) "同步失败"
+                                            else if (todoCount > 0) "$todoCount 篇待交"
+                                            else "已交清"
+                                        val badgeColor = if (!state.hasZjuCredentials) TextSecondary
+                                            else if (state.isCoursesTodoLoading) LimeGreenOnLight
+                                            else if (!state.coursesTodoError.isNullOrBlank()) MaterialTheme.colorScheme.error
+                                            else if (todoCount > 0) LimeGreenOnLight
+                                            else TextSecondary
+                                        val badgeBg = if (!state.hasZjuCredentials) MaterialTheme.colorScheme.surfaceVariant
+                                            else if (state.isCoursesTodoLoading) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                            else if (!state.coursesTodoError.isNullOrBlank()) MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
+                                            else if (todoCount > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                                            else MaterialTheme.colorScheme.surfaceVariant
+
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(badgeBg)
+                                                .padding(
+                                                    horizontal = 7.dp,
+                                                    vertical = HeroTodoBadgePadV.scaledWithText()
+                                                )
+                                        ) {
+                                            Text(
+                                                text = badgeText,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = badgeColor,
+                                                fontSize = HeroTodoBadgeFontSize
+                                            )
+                                        }
+                                    }
+
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        val updateText = remember(state.coursesTodoLastUpdated) {
+                                            formatLastUpdatedTime(state.coursesTodoLastUpdated)
+                                        }
+                                        if (updateText.isNotBlank()) {
+                                            Text(
+                                                text = updateText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary,
+                                                fontSize = 10.5.sp
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                        }
+
+                                        // 一键刷新按钮（只在加载中挂载无限旋转动画，静止时不空转耗电）
+                                        Box(
+                                            modifier = Modifier
+                                                .size(HeroTodoRefreshSize)
+                                                .expandedTouchTarget(40.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
+                                                .clickable(
+                                                    indication = null,
+                                                    interactionSource = remember { MutableInteractionSource() }
+                                                ) {
+                                                    onRefreshCoursesTodo()
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            val spinAngle = if (state.isCoursesTodoLoading) {
+                                                val infiniteTransition = rememberInfiniteTransition(label = "courses_todo_spin")
+                                                infiniteTransition.animateFloat(
+                                                    initialValue = 0f,
+                                                    targetValue = 360f,
+                                                    animationSpec = infiniteRepeatable(
+                                                        animation = tween(900, easing = LinearEasing),
+                                                        repeatMode = RepeatMode.Restart
+                                                    ),
+                                                    label = "courses_todo_spin_angle"
+                                                ).value
+                                            } else {
+                                                0f
+                                            }
+                                            Icon(
+                                                imageVector = Icons.Outlined.Refresh,
+                                                contentDescription = "一键刷新",
+                                                tint = if (state.isCoursesTodoLoading) LimeGreenOnLight else TextSecondary,
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .graphicsLayer { rotationZ = spinAngle }
+                                            )
+                                        }
                                     }
                                 }
-                            } else if (state.coursesTodoList.isEmpty()) {
-                                val errorMsg = state.coursesTodoError
-                                if (!errorMsg.isNullOrBlank()) {
+
+                                // 第二行：横向待办小卡片栏 (按 DDL 顺序从左往右滑动)
+                                if (!state.hasZjuCredentials) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = HeroTodoMiniCardMinHeight.scaledWithText())
                                             .clip(RoundedCornerShape(14.dp))
-                                            .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
                                             .padding(horizontal = 14.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.ErrorOutline,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = errorMsg,
+                                            text = "尚未绑定浙大账号，无法同步作业",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.error,
+                                            color = TextSecondary,
                                             fontSize = 12.sp,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = HeroTodoMiniCardMinHeight.scaledWithText())
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            // 原来写「当前没有未交作业，所有任务已结清」：
-                                            // 前半句和后半句说的是同一件事，而「任务」
-                                            // 是这个 App 里第四个称呼（待办 / 作业 /
-                                            // 课程 / 任务），指的却是同一批东西。
-                                            // 这一栏是「学在浙大」拉回来的作业，就只说作业。
-                                            text = "✨ 暂无未交作业",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TextSecondary,
-                                            fontSize = 12.5.sp
-                                        )
-                                    }
-                                }
-                            } else {
-                                LazyRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    items(state.coursesTodoList, key = { it.id }) { item ->
-                                        // 匹配结果记一下：这张小卡每次重组都要重画，
-                                        // 而模糊匹配（归一化 + 二元组）比原来那两条规则贵。
-                                        val matchingCourse = remember(item.courseName, zjuMatchableCourses) {
-                                            matchCourse(item.courseName, zjuMatchableCourses)?.course
-                                        }
-                                        CoursesMiniCard(
-                                            item = item,
-                                            cardHeight = heroMiniCardHeight,
-                                            matchingCourse = matchingCourse,
-                                            onClick = { onOpenCoursesTodoDetail(item) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Section: Today's Classes & Linked Tasks
-        item(key = "dashboard_header_courses") {
-            DashboardSectionHeader(
-                title = coursesHeader,
-                titleSize = 18.sp,
-                // 组头跟组内的卡片一起浮现
-                modifier = Modifier.scrollRevealAt(
-                    listState,
-                    "dashboard_header_courses",
-                    scrollRevealEnabled
-                )
-            )
-        }
-
-        // 空态卡只在**一个条目都没有**时出现。
-        //
-        // 今天有课也有考试时当然不出现；今天**只有考试**时也不出现 ——
-        // 上面那张「今天没课」的卡摆在一张考试卡前面是自相矛盾的：
-        // 考试卡自己就说明了今天有事。
-        if (todayItems.isEmpty()) {
-            item {
-                Card(
-                    shape = MiuSurface.CardShape,
-                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .cardRevealAt(cardRevealProgress, courseOrderBase)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            // 空态卡同样铺白衬底：它和课程卡、待办卡排在同一屏里，
-                            // 不铺的话换深色壁纸时它会先变成一块发灰的板。
-                            .glassSurface(shape = MiuSurface.CardShape, baseCoatAlpha = contentBase)
-                            .padding(horizontal = 18.dp, vertical = 20.dp)
-                    ) {
-                        Column {
-                            Text(
-                                text = todayEmptyStateLabel(todayOffReason),
-                                style = MiuType.CardTitleCompact,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(4.dp * LocalEffectiveFontScale))
-                            Text(
-                                text = todayEmptyStateSummary(pendingTasks.size),
-                                style = MiuType.CourseMeta,
-                                color = TextSecondary
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            // key 必须带前缀：下面那段「近期待办」用的是另一张表的 id，两段在**同一个**
-            // LazyColumn 里，裸 `it.id` 会让时段 id 和待办 id 撞进同一个 key 命名空间，
-            // 抛 `Key "N" was already used` 直接闪退。
-            // 这个撞车平时看不出来——只有「今天有课」且「有待办」时才同时存在这两段，
-            // 所以在周日（没排课）怎么测都复现不出来。
-            //
-            // 考试与课**在同一个列表里**，按时刻混排（见 `mergeDayItems`）。
-            itemsIndexed(todayItems, key = { _, item -> item.lazyKey(0) }) { itemIndex, dayItem ->
-                when (dayItem) {
-                    is DayItem.ExamItem -> {
-                        // 点考试卡 → **编辑考试**（本地可改考场 / 座位 / 时刻）。
-                        // 不是跳去课程详情：考试卡上的信息是**考试**的，
-                        // 而用户点它多半是因为「座位号没公布，我要自己补一个」。
-                        val onClick = { onEditExam(dayItem.entry) }
-                        val reveal = Modifier
-                            .cardRevealAt(cardRevealProgress, courseOrderBase + itemIndex)
-                            // 从下方滚进来时淡入 + 轻微放大（微微「浮出」）
-                            .scrollRevealAt(listState, dayItem.lazyKey(0), scrollRevealEnabled)
-                            .clickable { onClick() }
-                        // 考试抢到「下一件事」时用加高卡 —— 与课程那张同一套骨架，
-                        // 只是换掉「下一节 / 开课 / 下课」这些**属于课**的词。
-                        if (featuredExam != null && dayItem.entry.id == featuredExam.id) {
-                            FeaturedExamCard(
-                                entry = dayItem.entry,
-                                isCurrent = featuredExamIsCurrent,
-                                startMinute = dayItem.entry.startMinute,
-                                endMinute = dayItem.entry.endMinute,
-                                nowMinute = nowMinute,
-                                countdownText = featuredExamCountdown,
-                                contentBase = contentBase,
-                                courseTint = if (customWallpaper) 0.28f else 0.32f,
-                                modifier = reveal
-                            )
-                        } else {
-                            ExamCard(
-                                entry = dayItem.entry,
-                                now = nowMillis,
-                                onClick = onClick,
-                                modifier = reveal
-                            )
-                        }
-                    }
-                    is DayItem.SlotItem -> {
-                        val slot = dayItem.slot
-                        val cWithSlots = courseMap[slot.courseId]
-                        val course = cWithSlots?.course
-                        if (course != null) {
-                            val linked = state.tasks.filter { it.courseId == course.id }
-                            val pendingCount = linked.count { !it.isCompleted }
-                            val hasLinked = linked.isNotEmpty()
-                            val courseColor = parseColor(course.colorHex)
-                            val (timeStart, timeEnd) = state.periodTable.timeRange(slot.startPeriod, slot.endPeriod)
-                                ?: ("--" to "--")
-                            val room = slot.classroom.ifBlank { course.classroom }
-                            // 白胶囊是玻璃的一部分：不做深色模式，所有壁纸都走同一档。
-                            val isFeatured = slot.id == featuredSlotId
-
-                            if (isFeatured && featuredWindow != null) {
-                                FeaturedCourseCard(
-                                    course = course,
-                                    slot = slot,
-                                    pendingCount = pendingCount,
-                                    hasLinked = hasLinked,
-                                    room = room,
-                                    timeStart = timeStart,
-                                    timeEnd = timeEnd,
-                                    courseColor = courseColor,
-                                    isCurrent = featuredIsCurrent,
-                                    startMinute = featuredWindow.startMinute,
-                                    endMinute = featuredWindow.endMinute,
-                                    nowMinute = nowMinute,
-                                    countdownText = featuredCountdown,
-                                    contentBase = contentBase,
-                                    courseTint = if (customWallpaper) 0.28f else 0.32f,
-                                    modifier = Modifier
-                                        .cardRevealAt(cardRevealProgress, courseOrderBase + itemIndex)
-                                        .scrollRevealAt(listState, dayItem.lazyKey(0), scrollRevealEnabled)
-                                        .clickable { onInspectCourse(cWithSlots) }
-                                )
-                            } else {
-                            Card(
-                                shape = MiuSurface.CardShape,
-                                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .cardRevealAt(cardRevealProgress, courseOrderBase + itemIndex)
-                                    .scrollRevealAt(listState, dayItem.lazyKey(0), scrollRevealEnabled)
-                                    .clickable { onInspectCourse(cWithSlots) }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .glassSurface(
-                                            shape = MiuSurface.CardShape,
-                                            tint = cardTint(courseColor, courseTint),
-                                            tintAlpha = courseTint,
-                                            baseCoatAlpha = contentBase,
-                                        )
-                                        .courseCardWash(
-                                            courseColor = courseColor,
-                                            shape = MiuSurface.CardShape,
-                                            // 不描边：白边已取消，边界交给卡面本身。
-                                            washAlpha = 0.10f,
-                                            sheenAlpha = 0.11f
-                                        )
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(4.dp, 44.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    listOf(
-                                                        accentBarColor(courseColor),
-                                                        accentBarColor(courseColor).copy(alpha = 0.55f)
-                                                    )
-                                                )
-                                            )
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        // 这一行里挤着课程名与教室胶囊，两样都是**内容**，
-                                        // 所以必须先知道这一行到底有多宽，才谈得上分配。
-                                        //
-                                        // 之前没有上限：胶囊是 Row 里没挂 weight 的子项，
-                                        // Row 量它的时候给的是整行的约束，于是它按内容原宽铺开；
-                                        // 课程名虽然挂了 weight(1f, fill=false)，但那份额是
-                                        // 「整行减去胶囊实际占的宽」——胶囊把行占满了，
-                                        // 课程名分到 0，而胶囊自己又溢出了这一列，
-                                        // 直接画到右边的徽标底下（系统字号 1.5 时实测：
-                                        // 「紫金港西2-105」压在「●1」上）。
-                                        //
-                                        // 现在给胶囊一个上限：它最多占这一行的 45%，
-                                        // 剩下的留给课程名。45% 是按「课程名是主、教室是速查项」
-                                        // 定的 —— 411dp 基准屏上最长的那颗胶囊约 120dp，
-                                        // 在 305dp 的行里占 39%，所以 45% 不改变基准屏的观感，
-                                        // 只在真的挤不下时才开始截断。
-                                        BoxWithConstraints {
-                                            val roomMaxWidth = maxWidth * 0.45f
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(
-                                                    text = course.name,
-                                                    style = MiuType.CardTitleCompact,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    modifier = Modifier.weight(1f, fill = false),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (room.isNotBlank()) {
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    val roomShape = RoundedCornerShape(6.dp)
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .widthIn(max = roomMaxWidth)
-                                                            .clip(roomShape)
-                                                            .background(courseColor.copy(alpha = 0.16f))
-                                                            .border(0.5.dp, courseColor.copy(alpha = 0.28f), roomShape)
-                                                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                                                    ) {
-                                                        Text(
-                                                            // 不带「@」：设计笔记的现状诊断第 6 条写着
-                                                            // 「@ 教室胶囊的『@』是程序员语法，不是学生语言」，
-                                                            // 加高主卡早就照这条改掉了，这一枚小胶囊
-                                                            // 却还留着。同一个 App 里同一件事实用两种写法，
-                                                            // 改掉一处就等于把另一处也标成了待办。
-                                                            text = room,
-                                                            color = accentOnCourse(courseColor),
-                                                            fontSize = 10.sp,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp * LocalEffectiveFontScale))
-                                        Text(
-                                            text = "${formatPeriodRange(slot.startPeriod, slot.endPeriod)} ($timeStart-$timeEnd) · ${course.teacher}",
-                                            style = MiuType.CourseMeta.copy(fontSize = 10.5.sp),
-                                            color = TextSecondary,
+                                            modifier = Modifier.weight(1f),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Button(
+                                            onClick = onOpenQuickLoginDialog,
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.heightIn(min = 32.dp)
+                                        ) {
+                                            Text("填写学号密码", fontSize = 11.5.sp)
+                                        }
                                     }
+                                } else if (state.coursesTodoList.isEmpty()) {
+                                    val errorMsg = state.coursesTodoError
+                                    if (!errorMsg.isNullOrBlank()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = HeroTodoMiniCardMinHeight.scaledWithText())
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f))
+                                                .padding(horizontal = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.ErrorOutline,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = errorMsg,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                                fontSize = 12.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = HeroTodoMiniCardMinHeight.scaledWithText())
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                // 原来写「当前没有未交作业，所有任务已结清」：
+                                                // 前半句和后半句说的是同一件事，而「任务」
+                                                // 是这个 App 里第四个称呼（待办 / 作业 /
+                                                // 课程 / 任务），指的却是同一批东西。
+                                                // 这一栏是「学在浙大」拉回来的作业，就只说作业。
+                                                text = "✨ 暂无未交作业",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextSecondary,
+                                                fontSize = 12.5.sp
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    LazyRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        items(state.coursesTodoList, key = { it.id }) { item ->
+                                            // 匹配结果记一下：这张小卡每次重组都要重画，
+                                            // 而模糊匹配（归一化 + 二元组）比原来那两条规则贵。
+                                            val matchingCourse = remember(item.courseName, zjuMatchableCourses) {
+                                                matchCourse(item.courseName, zjuMatchableCourses)?.course
+                                            }
+                                            CoursesMiniCard(
+                                                item = item,
+                                                cardHeight = heroMiniCardHeight,
+                                                matchingCourse = matchingCourse,
+                                                onClick = { onOpenCoursesTodoDetail(item) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
-                                    CoursePendingBadge(
+            // Section: Today's Classes & Linked Tasks
+            item(key = "dashboard_header_courses", contentType = "section_header") {
+                DashboardSectionHeader(
+                    title = coursesHeader,
+                    titleSize = 18.sp,
+                    // 组头跟组内的卡片一起浮现
+                    modifier = Modifier.scrollRevealAt(
+                        listState,
+                        "dashboard_header_courses",
+                        scrollRevealEnabled
+                    )
+                )
+            }
+
+            // 空态卡只在**一个条目都没有**时出现。
+            //
+            // 今天有课也有考试时当然不出现；今天**只有考试**时也不出现 ——
+            // 上面那张「今天没课」的卡摆在一张考试卡前面是自相矛盾的：
+            // 考试卡自己就说明了今天有事。
+            if (todayItems.isEmpty()) {
+                item {
+                    Card(
+                        shape = MiuSurface.CardShape,
+                        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .cardRevealAt(cardRevealProgress, courseOrderBase)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                // 空态卡同样铺白衬底：它和课程卡、待办卡排在同一屏里，
+                                // 不铺的话换深色壁纸时它会先变成一块发灰的板。
+                                .glassSurface(shape = MiuSurface.CardShape, baseCoatAlpha = contentBase)
+                                .padding(horizontal = 18.dp, vertical = 20.dp)
+                        ) {
+                            Column {
+                                Text(
+                                    text = todayEmptyStateLabel(todayOffReason),
+                                    style = MiuType.CardTitleCompact,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(4.dp * LocalEffectiveFontScale))
+                                Text(
+                                    text = todayEmptyStateSummary(pendingTasks.size),
+                                    style = MiuType.CourseMeta,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // key 必须带前缀：下面那段「近期待办」用的是另一张表的 id，两段在**同一个**
+                // LazyColumn 里，裸 `it.id` 会让时段 id 和待办 id 撞进同一个 key 命名空间，
+                // 抛 `Key "N" was already used` 直接闪退。
+                // 这个撞车平时看不出来——只有「今天有课」且「有待办」时才同时存在这两段，
+                // 所以在周日（没排课）怎么测都复现不出来。
+                //
+                // 考试与课**在同一个列表里**，按时刻混排（见 `mergeDayItems`）。
+                itemsIndexed(todayItems, key = { _, item -> item.lazyKey(0) }) { itemIndex, dayItem ->
+                    when (dayItem) {
+                        is DayItem.ExamItem -> {
+                            // 点考试卡 → **编辑考试**（本地可改考场 / 座位 / 时刻）。
+                            // 不是跳去课程详情：考试卡上的信息是**考试**的，
+                            // 而用户点它多半是因为「座位号没公布，我要自己补一个」。
+                            val onClick = { onEditExam(dayItem.entry) }
+                            val reveal = Modifier
+                                .cardRevealAt(cardRevealProgress, courseOrderBase + itemIndex)
+                                // 从下方滚进来时淡入 + 轻微放大（微微「浮出」）
+                                .scrollRevealAt(listState, dayItem.lazyKey(0), scrollRevealEnabled)
+                                .clickable { onClick() }
+                            // 考试抢到「下一件事」时用加高卡 —— 与课程那张同一套骨架，
+                            // 只是换掉「下一节 / 开课 / 下课」这些**属于课**的词。
+                            if (featuredExam != null && dayItem.entry.id == featuredExam.id) {
+                                FeaturedExamCard(
+                                    entry = dayItem.entry,
+                                    isCurrent = featuredExamIsCurrent,
+                                    startMinute = dayItem.entry.startMinute,
+                                    endMinute = dayItem.entry.endMinute,
+                                    nowMinute = nowMinute,
+                                    countdownText = featuredExamCountdown,
+                                    contentBase = contentBase,
+                                    courseTint = if (customWallpaper) 0.28f else 0.32f,
+                                    modifier = reveal
+                                )
+                            } else {
+                                ExamCard(
+                                    entry = dayItem.entry,
+                                    now = nowMillis,
+                                    onClick = onClick,
+                                    modifier = reveal
+                                )
+                            }
+                        }
+                        is DayItem.SlotItem -> {
+                            val slot = dayItem.slot
+                            val cWithSlots = courseMap[slot.courseId]
+                            val course = cWithSlots?.course
+                            if (course != null) {
+                                val linked = state.tasks.filter { it.courseId == course.id }
+                                val pendingCount = linked.count { !it.isCompleted }
+                                val hasLinked = linked.isNotEmpty()
+                                val courseColor = parseColor(course.colorHex)
+                                val (timeStart, timeEnd) = state.periodTable.timeRange(slot.startPeriod, slot.endPeriod)
+                                    ?: ("--" to "--")
+                                val room = slot.classroom.ifBlank { course.classroom }
+                                // 白胶囊是玻璃的一部分：不做深色模式，所有壁纸都走同一档。
+                                val isFeatured = slot.id == featuredSlotId
+
+                                if (isFeatured && featuredWindow != null) {
+                                    FeaturedCourseCard(
+                                        course = course,
+                                        slot = slot,
                                         pendingCount = pendingCount,
                                         hasLinked = hasLinked,
-                                        courseColor = courseColor
+                                        room = room,
+                                        timeStart = timeStart,
+                                        timeEnd = timeEnd,
+                                        courseColor = courseColor,
+                                        isCurrent = featuredIsCurrent,
+                                        startMinute = featuredWindow.startMinute,
+                                        endMinute = featuredWindow.endMinute,
+                                        nowMinute = nowMinute,
+                                        countdownText = featuredCountdown,
+                                        contentBase = contentBase,
+                                        courseTint = if (customWallpaper) 0.28f else 0.32f,
+                                        modifier = Modifier
+                                            .cardRevealAt(cardRevealProgress, courseOrderBase + itemIndex)
+                                            .scrollRevealAt(listState, dayItem.lazyKey(0), scrollRevealEnabled)
+                                            .clickable { onInspectCourse(cWithSlots) }
                                     )
+                                } else {
+                                Card(
+                                    shape = MiuSurface.CardShape,
+                                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .cardRevealAt(cardRevealProgress, courseOrderBase + itemIndex)
+                                        .scrollRevealAt(listState, dayItem.lazyKey(0), scrollRevealEnabled)
+                                        .clickable { onInspectCourse(cWithSlots) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .glassSurface(
+                                                shape = MiuSurface.CardShape,
+                                                tint = cardTint(courseColor, courseTint),
+                                                tintAlpha = courseTint,
+                                                baseCoatAlpha = contentBase,
+                                            )
+                                            .courseCardWash(
+                                                courseColor = courseColor,
+                                                shape = MiuSurface.CardShape,
+                                                // 不描边：白边已取消，边界交给卡面本身。
+                                                washAlpha = 0.10f,
+                                                sheenAlpha = 0.11f
+                                            )
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(4.dp, 44.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        listOf(
+                                                            accentBarColor(courseColor),
+                                                            accentBarColor(courseColor).copy(alpha = 0.55f)
+                                                        )
+                                                    )
+                                                )
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            // 这一行里挤着课程名与教室胶囊，两样都是**内容**，
+                                            // 所以必须先知道这一行到底有多宽，才谈得上分配。
+                                            //
+                                            // 之前没有上限：胶囊是 Row 里没挂 weight 的子项，
+                                            // Row 量它的时候给的是整行的约束，于是它按内容原宽铺开；
+                                            // 课程名虽然挂了 weight(1f, fill=false)，但那份额是
+                                            // 「整行减去胶囊实际占的宽」——胶囊把行占满了，
+                                            // 课程名分到 0，而胶囊自己又溢出了这一列，
+                                            // 直接画到右边的徽标底下（系统字号 1.5 时实测：
+                                            // 「紫金港西2-105」压在「●1」上）。
+                                            //
+                                            // 现在给胶囊一个上限：它最多占这一行的 45%，
+                                            // 剩下的留给课程名。45% 是按「课程名是主、教室是速查项」
+                                            // 定的 —— 411dp 基准屏上最长的那颗胶囊约 120dp，
+                                            // 在 305dp 的行里占 39%，所以 45% 不改变基准屏的观感，
+                                            // 只在真的挤不下时才开始截断。
+                                            BoxWithConstraints {
+                                                val roomMaxWidth = maxWidth * 0.45f
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        text = course.name,
+                                                        style = MiuType.CardTitleCompact,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        modifier = Modifier.weight(1f, fill = false),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (room.isNotBlank()) {
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        val roomShape = RoundedCornerShape(6.dp)
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .widthIn(max = roomMaxWidth)
+                                                                .clip(roomShape)
+                                                                .background(courseColor.copy(alpha = 0.16f))
+                                                                .border(0.5.dp, courseColor.copy(alpha = 0.28f), roomShape)
+                                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        ) {
+                                                            Text(
+                                                                // 不带「@」：设计笔记的现状诊断第 6 条写着
+                                                                // 「@ 教室胶囊的『@』是程序员语法，不是学生语言」，
+                                                                // 加高主卡早就照这条改掉了，这一枚小胶囊
+                                                                // 却还留着。同一个 App 里同一件事实用两种写法，
+                                                                // 改掉一处就等于把另一处也标成了待办。
+                                                                text = room,
+                                                                color = accentOnCourse(courseColor),
+                                                                fontSize = 10.sp,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(4.dp * LocalEffectiveFontScale))
+                                            Text(
+                                                text = "${formatPeriodRange(slot.startPeriod, slot.endPeriod)} ($timeStart-$timeEnd) · ${course.teacher}",
+                                                style = MiuType.CourseMeta.copy(fontSize = 10.5.sp),
+                                                color = TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        CoursePendingBadge(
+                                            pendingCount = pendingCount,
+                                            hasLinked = hasLinked,
+                                            courseColor = courseColor
+                                        )
+                                    }
+                                }
                                 }
                             }
                             }
                         }
-                        }
                     }
-                }
-        }
+            }
 
 
-        // Section: Urgent / Today's Pending Tasks
-        item(key = "dashboard_header_tasks") {
-            DashboardSectionHeader(
-                // 数的是**摆在屏幕上的**那串：离场中的那一条还没走完，
-                // 条数先跳少一个会跟画面里剩下的卡片对不上。
-                title = "待办清单 · ${shownPendingTasks.size}",
-                titleSize = 16.sp,
-                // 组头跟组内的卡片一起浮现
-                modifier = Modifier.scrollRevealAt(
-                    listState,
-                    "dashboard_header_tasks",
-                    scrollRevealEnabled
+            // Section: Urgent / Today's Pending Tasks
+            item(key = "dashboard_header_tasks", contentType = "section_header") {
+                DashboardSectionHeader(
+                    // 数的是**摆在屏幕上的**那串：离场中的那一条还没走完，
+                    // 条数先跳少一个会跟画面里剩下的卡片对不上。
+                    title = "待办清单 · ${shownPendingTasks.size}",
+                    titleSize = 16.sp,
+                    // 组头跟组内的卡片一起浮现
+                    modifier = Modifier.scrollRevealAt(
+                        listState,
+                        "dashboard_header_tasks",
+                        scrollRevealEnabled
+                    )
                 )
-            )
-        }
+            }
 
-        if (shownPendingTasks.isEmpty()) {
-            item {
-                Card(
-                    shape = MiuSurface.CardShape,
-                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .cardRevealAt(cardRevealProgress, taskOrderBase)
-                ) {
-                    Box(
+            if (shownPendingTasks.isEmpty()) {
+                item {
+                    Card(
+                        shape = MiuSurface.CardShape,
+                        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            // 同上：待办区的空态卡与待办卡同屏，衬底保持一致。
-                            .glassSurface(shape = MiuSurface.CardShape, baseCoatAlpha = contentBase)
-                            .padding(horizontal = 18.dp, vertical = 20.dp)
+                            .cardRevealAt(cardRevealProgress, taskOrderBase)
                     ) {
-                        Column {
-                            Text(
-                                text = "全部完成",
-                                style = MiuType.CardTitleCompact,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(4.dp * LocalEffectiveFontScale))
-                            Text(
-                                text = "这一周可以轻松一点了",
-                                style = MiuType.CourseMeta,
-                                color = TextSecondary
-                            )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                // 同上：待办区的空态卡与待办卡同屏，衬底保持一致。
+                                .glassSurface(shape = MiuSurface.CardShape, baseCoatAlpha = contentBase)
+                                .padding(horizontal = 18.dp, vertical = 20.dp)
+                        ) {
+                            Column {
+                                Text(
+                                    text = "全部完成",
+                                    style = MiuType.CardTitleCompact,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(4.dp * LocalEffectiveFontScale))
+                                Text(
+                                    text = "这一周可以轻松一点了",
+                                    style = MiuType.CourseMeta,
+                                    color = TextSecondary
+                                )
+                            }
                         }
                     }
                 }
-            }
-        } else {
-            // 全部未完成的待办都摆出来，页面自己滚。
-            itemsIndexed(
-                shownPendingTasks,
-                key = { _, task -> "task_${task.id}" }
-            ) { taskIndex, task ->
-                // 离场和清单页是同一段动效（[TaskExitAnimation]），位置交给列表的位移。
-                // 淡入淡出照旧关着：切页时整批 key 会一起换掉，fadeOut 会留下半透明残影。
-                TaskExitAnimation(
-                    playing = task.id in exitingIds,
-                    onFinished = {
-                        exitingIds = exitingIds - task.id
-                        frozenTasks = frozenTasks?.filterNot { it.id == task.id }
-                        // 最后一个演完才放行：列表回到按数据重建的那一份
-                        if (exitingIds.isEmpty()) frozenTasks = null
-                    },
-                    modifier = Modifier
-                        .animateItem(
-                            placementSpec = TaskCompleteMotion.RiseSpec,
-                            fadeInSpec = null,
-                            fadeOutSpec = null
-                        )
-                        .cardRevealAt(
-                            cardRevealProgress,
-                            taskOrderBase + taskIndex
-                        )
-                        // 从下方滚进来时淡入 + 轻微放大（微微「浮出」）
-                        .scrollRevealAt(
-                            listState,
-                            "task_${task.id}",
-                            scrollRevealEnabled
-                        )
-                ) {
-                    TaskItemCard(
-                        task = task,
-                        customTypes = state.customTaskTypes,
-                        onToggleComplete = {
-                            // 点下去先冻表（离场等信号来了才演，见上面的说明）
-                            if (!task.isCompleted && frozenTasks == null) {
-                                frozenTasks = pendingTasks
-                            }
-                            onToggleTaskComplete(task)
+            } else {
+                // 全部未完成的待办都摆出来，页面自己滚。
+                itemsIndexed(
+                    shownPendingTasks,
+                    key = { _, task -> "task_${task.id}" }
+                ) { taskIndex, task ->
+                    // 离场和清单页是同一段动效（[TaskExitAnimation]），位置交给列表的位移。
+                    // 淡入淡出照旧关着：切页时整批 key 会一起换掉，fadeOut 会留下半透明残影。
+                    TaskExitAnimation(
+                        playing = task.id in exitingIds,
+                        onFinished = {
+                            exitingIds = exitingIds - task.id
+                            frozenTasks = frozenTasks?.filterNot { it.id == task.id }
+                            // 最后一个演完才放行：列表回到按数据重建的那一份
+                            if (exitingIds.isEmpty()) frozenTasks = null
                         },
-                        onToggleStar = { onToggleTaskStar(task) },
-                        onOpenDetail = { onInspectTask(task) }
-                    )
+                        modifier = Modifier
+                            .animateItem(
+                                placementSpec = TaskCompleteMotion.RiseSpec,
+                                fadeInSpec = null,
+                                fadeOutSpec = null
+                            )
+                            .cardRevealAt(
+                                cardRevealProgress,
+                                taskOrderBase + taskIndex
+                            )
+                            // 从下方滚进来时淡入 + 轻微放大（微微「浮出」）
+                            .scrollRevealAt(
+                                listState,
+                                "task_${task.id}",
+                                scrollRevealEnabled
+                            )
+                    ) {
+                        TaskItemCard(
+                            task = task,
+                            customTypes = state.customTaskTypes,
+                            onToggleComplete = {
+                                // 点下去先冻表（离场等信号来了才演，见上面的说明）
+                                if (!task.isCompleted && frozenTasks == null) {
+                                    frozenTasks = pendingTasks
+                                }
+                                onToggleTaskComplete(task)
+                            },
+                            onToggleStar = { onToggleTaskStar(task) },
+                            onOpenDetail = { onInspectTask(task) }
+                        )
+                    }
                 }
+            }
+
+            item {
+                Spacer(modifier = Modifier.height(24.dp))
             }
         }
 
-        item {
-            Spacer(modifier = Modifier.height(24.dp))
-        }
+        // 滚动内容与上方固定区的过渡：滚过之后出现在视口上缘，回到顶部收干净。
+        ScrollEdgeFade(
+            listState = listState,
+            source = edgeSource,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
     }
 }
 
@@ -2201,6 +2247,7 @@ private fun CoursePendingBadge(
     if (pendingCount > 0) {
         Box(
             modifier = modifier
+                .semantics { contentDescription = "还有 $pendingCount 项未完成待办" }
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.26f))
                 .border(0.75.dp, courseColor.copy(alpha = 0.38f), CircleShape)
@@ -2227,6 +2274,7 @@ private fun CoursePendingBadge(
     } else if (hasLinked) {
         Box(
             modifier = modifier
+                .semantics { contentDescription = "全部待办已完成" }
                 .size(20.dp)
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.26f))

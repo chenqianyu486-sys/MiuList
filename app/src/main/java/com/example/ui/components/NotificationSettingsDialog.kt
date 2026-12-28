@@ -43,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDefaults
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -68,6 +69,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.timetable.formatMinute
 import com.example.notification.NotificationSettings
 import com.example.ui.theme.AdaptiveDialogContent
+import com.example.ui.theme.ChipSurfaceNeutral
+import com.example.ui.theme.LimeGreenOnLight
+import com.example.ui.theme.LimeGreenOnPrimary
+import com.example.ui.theme.LimeGreenPrimary
 import com.example.ui.theme.TextSecondary
 
 /**
@@ -263,18 +268,11 @@ fun NotificationSettingsDialog(
             }
         },
         confirmButton = {
-            Button(
+            GlassPrimaryButton(
+                text = "完成",
                 onClick = onDismiss,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                modifier = Modifier.testTag("notification_settings_done_button")
-            ) {
-                Text(
-                    "完成",
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimary
-                )
-            }
+                testTag = "notification_settings_done_button"
+            )
         }
     )
 
@@ -313,30 +311,40 @@ fun NotificationSettingsDialog(
                                 .padding(top = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            TimePicker(state = timePickerState)
+                            TimePicker(
+                                state = timePickerState,
+                                colors = TimePickerDefaults.colors(
+                                    selectorColor = LimeGreenPrimary,
+                                    clockDialSelectedContentColor = LimeGreenOnPrimary,
+                                    timeSelectorSelectedContainerColor = LimeGreenPrimary.copy(alpha = 0.35f),
+                                    timeSelectorSelectedContentColor = LimeGreenOnPrimary,
+                                    timeSelectorUnselectedContainerColor = ChipSurfaceNeutral
+                                )
+                            )
                         }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 12.dp),
-                            horizontalArrangement = Arrangement.End,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TextButton(onClick = { showTimePicker = false }) {
-                                Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Spacer(modifier = Modifier.width(4.dp))
-                            TextButton(
+                            GlassQuietButton(
+                                text = "取消",
+                                onClick = { showTimePicker = false }
+                            )
+                            GlassQuietButton(
+                                text = "确定",
+                                color = LimeGreenOnLight,
+                                fontWeight = FontWeight.Bold,
                                 onClick = {
                                     onDailyMinuteChange(
                                         timePickerState.hour * 60 + timePickerState.minute
                                     )
                                     showTimePicker = false
                                 },
-                                modifier = Modifier.testTag("notification_time_confirm_button")
-                            ) {
-                                Text("确定")
-                            }
+                                testTag = "notification_time_confirm_button"
+                            )
                         }
                     }
                 }
@@ -575,7 +583,10 @@ private fun QuietHint(
                 .weight(1f)
                 .padding(vertical = 10.dp)
         )
-        TextButton(onClick = onAction) {
+        TextButton(
+            onClick = onAction,
+            colors = ButtonDefaults.textButtonColors(contentColor = LimeGreenOnLight)
+        ) {
             Text(actionLabel, fontWeight = FontWeight.Bold, fontSize = 12.sp)
         }
     }
@@ -606,10 +617,12 @@ private fun canScheduleExactAlarms(context: Context): Boolean {
 }
 
 private fun openAppNotificationSettings(context: Context) {
-    val appIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val appIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        }
+        if (runCatching { context.startActivity(appIntent) }.isSuccess) return
     }
-    if (runCatching { context.startActivity(appIntent) }.isSuccess) return
     runCatching {
         context.startActivity(
             Intent(

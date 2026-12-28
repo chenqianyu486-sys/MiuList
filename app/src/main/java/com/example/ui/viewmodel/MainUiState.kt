@@ -125,6 +125,22 @@ data class TaskEditorTarget(
     val sourceCoursesTodoId: String? = null
 )
 
+/**
+ * Snackbar 的一键撤销载荷。
+ *
+ * 刻意和 [MainUiState.userMessage] 并列而不是替换掉它，
+ * 这样既不破坏既有单测里对 `userMessage` 的断言，又能给删除 / 直接勾选完成补齐撤销闭环。
+ */
+sealed interface UndoKind {
+    data class RestoreDeletedTask(val task: TaskEntity) : UndoKind
+    data class RevertCompletedTask(val taskId: Long) : UndoKind
+}
+
+data class UndoAction(
+    val label: String = "撤销",
+    val kind: UndoKind
+)
+
 data class MainUiState(
     val currentTab: NavigationTab = NavigationTab.DASHBOARD,
     val currentWeek: Int = 6,
@@ -518,7 +534,8 @@ data class MainUiState(
      */
     val coursesTodoAddedIds: Set<String> = emptySet(),
 
-    val userMessage: String? = null
+    val userMessage: String? = null,
+    val userMessageUndo: UndoAction? = null
 ) {
     /** 是否已保存凭据（用于判断卡片背面是否显示未绑定提示） */
     val hasZjuCredentials: Boolean

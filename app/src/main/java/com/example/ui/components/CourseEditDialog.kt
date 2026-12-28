@@ -23,24 +23,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -67,6 +58,7 @@ import com.example.data.model.SlotWithWeeks
 import com.example.data.timetable.PeriodTable
 import com.example.data.timetable.WeekSet
 import com.example.ui.theme.LimeGreenOnLight
+import com.example.ui.theme.LimeGreenTileFaint
 import com.example.ui.theme.LocalEffectiveFontScale
 import com.example.ui.theme.withNoteLineHeight
 
@@ -153,7 +145,7 @@ fun CourseEditDialog(
         title = {
             Text(
                 text = if (initialCourse == null) "添加课程" else "编辑课程",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface
             )
         },
@@ -165,21 +157,21 @@ fun CourseEditDialog(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // Course Name
-                OutlinedTextField(
+                GlassTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("课程名称") },
-                    placeholder = { Text("如：高等数学") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("course_name_input"),
-                    singleLine = true
+                    label = "课程名称",
+                    placeholder = "如：高等数学",
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    testTag = "course_name_input"
                 )
 
                 // Category chips
                 Text(
                     text = "课程类别",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 // 5 个类别一行放不下。必须用 FlowRow：普通 Row 既不换行也不滚动，
                 // 「通识公共 / 专业选修」会被挤出弹窗边界外，渲染成空白残片且点不到
@@ -189,16 +181,13 @@ fun CourseEditDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     COURSE_CATEGORIES.forEach { cat ->
-                        FilterChip(
+                        GlassChoiceChip(
+                            label = cat,
                             selected = category == cat,
                             onClick = {
                                 category = cat
                                 if (cat == CourseCategory.LAB) autoLabReport = true
-                            },
-                            label = { Text(cat, fontSize = 11.sp) },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = micaChipColors(),
-                            border = micaChipBorder(category == cat)
+                            }
                         )
                     }
                 }
@@ -208,40 +197,39 @@ fun CourseEditDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
+                    GlassTextField(
                         value = teacher,
                         onValueChange = { teacher = it },
-                        label = { Text("任课教师") },
-                        placeholder = { Text("王教授") },
+                        label = "任课教师",
+                        placeholder = "王教授",
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
-                    OutlinedTextField(
+                    GlassTextField(
                         value = classroom,
                         onValueChange = { classroom = it },
-                        label = { Text("默认教室") },
-                        placeholder = { Text("教二-301") },
+                        label = "默认教室",
+                        placeholder = "教二-301",
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
                 }
 
                 // 课程备注：只有用户知道的那部分信息（期末开卷、教材版本、作业提交方式…）。
-                //
-                // 放在教师/教室之后、主题色之前：上面这几块合起来是「这门课是什么」，
-                // 备注正是这句话里唯一只有本人知道的部分。留空即可，不强制填。
-                OutlinedTextField(
+                GlassTextField(
                     value = note,
                     onValueChange = { note = it },
-                    label = { Text("课程备注（选填）") },
-                    placeholder = { Text("如：期末开卷，教材第3版，作业交到学号邮箱") },
+                    label = "课程备注（选填）",
+                    placeholder = "如：期末开卷，教材第3版，作业交到学号邮箱",
                     // 备注类文字块一律 1.25 倍行高（见 [withNoteLineHeight]）。
-                    textStyle = MaterialTheme.typography.bodyLarge.withNoteLineHeight(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("course_note_input"),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ).withNoteLineHeight(),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = false,
                     minLines = 2,
-                    maxLines = 6
+                    maxLines = 6,
+                    testTag = "course_note_input"
                 )
 
                 // Color Theme Picker (8 Pastel Colors)
@@ -259,14 +247,16 @@ fun CourseEditDialog(
                         val isSelected = colorHex.equals(hex, ignoreCase = true)
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(30.dp)
                                 .clip(CircleShape)
-                                .background(color)
                                 .border(
-                                    width = if (isSelected) 2.5.dp else 0.8.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color(0xFFCBD5E1),
+                                    width = if (isSelected) 2.dp else 0.dp,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     shape = CircleShape
                                 )
+                                .padding(if (isSelected) 3.dp else 0.dp)
+                                .clip(CircleShape)
+                                .background(color)
                                 .clickable { colorHex = hex },
                             contentAlignment = Alignment.Center
                         ) {
@@ -275,7 +265,7 @@ fun CourseEditDialog(
                                     modifier = Modifier
                                         .size(8.dp)
                                         .clip(CircleShape)
-                                        .background(Color.White)
+                                        .background(Color.White.copy(alpha = 0.9f))
                                 )
                             }
                         }
@@ -305,236 +295,238 @@ fun CourseEditDialog(
                         )
                     }
 
-                    OutlinedButton(
-                        onClick = {
-                            slotDrafts.add(SlotDraft(dayOfWeek = 4, startPeriod = 3, endPeriod = 5))
-                        },
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                        modifier = Modifier.testTag("add_slot_button")
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LimeGreenTileFaint)
+                            .clickable {
+                                slotDrafts.add(SlotDraft(dayOfWeek = 4, startPeriod = 3, endPeriod = 5))
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .testTag("add_slot_button"),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Text("添加", fontSize = 11.sp)
+                        Icon(
+                            Icons.Outlined.Add,
+                            contentDescription = null,
+                            tint = LimeGreenOnLight,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            "添加",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LimeGreenOnLight
+                        )
                     }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     slotDrafts.forEachIndexed { index, draft ->
-                        Card(
-                            shape = RoundedCornerShape(10.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(OverlaySurfaceLight)
+                                .padding(12.dp)
                         ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "${index + 1}. ${getDayName(draft.dayOfWeek)} ${formatPeriodRange(draft.startPeriod, draft.endPeriod)}",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${index + 1}. ${getDayName(draft.dayOfWeek)} ${formatPeriodRange(draft.startPeriod, draft.endPeriod)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                    color = LimeGreenOnLight
+                                )
 
-                                    if (slotDrafts.size > 1) {
-                                        IconButton(
-                                            onClick = { slotDrafts.removeAt(index) },
-                                            modifier = Modifier.size(24.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.DeleteOutline,
-                                                contentDescription = "删除此时间段",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(16.dp)
+                                if (slotDrafts.size > 1) {
+                                    IconButton(
+                                        onClick = { slotDrafts.removeAt(index) },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = "删除此时间段",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            // Select Day of Week
+                            val singleCharWeekday = LocalEffectiveFontScale > 1.6f
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                DAYS_OF_WEEK.forEachIndexed { dIdx, dName ->
+                                    val dayNum = dIdx + 1
+                                    GlassChoiceChip(
+                                        label = if (singleCharWeekday) dName.removePrefix("周") else dName,
+                                        selected = draft.dayOfWeek == dayNum,
+                                        subtle = true,
+                                        onClick = {
+                                            slotDrafts[index] = draft.copy(dayOfWeek = dayNum)
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            // Period range selection: Start Period (1..13) and End Period (start..13)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                // Start period dropdown
+                                var startExpanded by remember { mutableStateOf(false) }
+                                ExposedDropdownMenuBox(
+                                    expanded = startExpanded,
+                                    onExpandedChange = { startExpanded = it },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    GlassTextField(
+                                        value = "第${draft.startPeriod}节",
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = "起始节",
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = startExpanded) },
+                                        fieldModifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = startExpanded,
+                                        onDismissRequest = { startExpanded = false }
+                                    ) {
+                                        (1..periodTable.periodsPerDay).forEach { p ->
+                                            DropdownMenuItem(
+                                                text = { Text("第${p}节 (${periodTable.slotOf(p)?.startTime ?: "--"})") },
+                                                onClick = {
+                                                    val newEnd = draft.endPeriod.coerceAtLeast(p)
+                                                    slotDrafts[index] = draft.copy(startPeriod = p, endPeriod = newEnd)
+                                                    startExpanded = false
+                                                }
                                             )
                                         }
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(6.dp))
-
-                                // Select Day of Week
-                                // 七颗等宽 chip 在 2.0 倍字号下每颗只有 ~48dp，
-                                // 「周一」两个字 + chip 内边距放不下，会折成上下两行。
-                                // 大字号时只留「一」～「日」：上面那行摘要已经写明「周几」，
-                                // 这一排只是选择器，不必每个都重复「周」。
-                                val singleCharWeekday = LocalEffectiveFontScale > 1.6f
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                // End period dropdown
+                                var endExpanded by remember { mutableStateOf(false) }
+                                ExposedDropdownMenuBox(
+                                    expanded = endExpanded,
+                                    onExpandedChange = { endExpanded = it },
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    DAYS_OF_WEEK.forEachIndexed { dIdx, dName ->
-                                        val dayNum = dIdx + 1
-                                        FilterChip(
-                                            selected = draft.dayOfWeek == dayNum,
-                                            onClick = {
-                                                slotDrafts[index] = draft.copy(dayOfWeek = dayNum)
-                                            },
-                                            label = {
-                                                Text(
-                                                    if (singleCharWeekday) dName.removePrefix("周") else dName,
-                                                    fontSize = 10.sp
-                                                )
-                                            },
-                                            shape = RoundedCornerShape(10.dp),
-                                            colors = micaChipColors(),
-                                            border = micaChipBorder(draft.dayOfWeek == dayNum),
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                // Period range selection: Start Period (1..13) and End Period (start..13)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    // Start period dropdown
-                                    var startExpanded by remember { mutableStateOf(false) }
-                                    ExposedDropdownMenuBox(
-                                        expanded = startExpanded,
-                                        onExpandedChange = { startExpanded = it },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        OutlinedTextField(
-                                            value = "第${draft.startPeriod}节",
-                                            onValueChange = {},
-                                            readOnly = true,
-                                            label = { Text("起始节", fontSize = 10.sp) },
-                                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = startExpanded) },
-                                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                        )
-                                        ExposedDropdownMenu(
-                                            expanded = startExpanded,
-                                            onDismissRequest = { startExpanded = false }
-                                        ) {
-                                            (1..periodTable.periodsPerDay).forEach { p ->
-                                                DropdownMenuItem(
-                                                    text = { Text("第${p}节 (${periodTable.slotOf(p)?.startTime ?: "--"})") },
-                                                    onClick = {
-                                                        val newEnd = draft.endPeriod.coerceAtLeast(p)
-                                                        slotDrafts[index] = draft.copy(startPeriod = p, endPeriod = newEnd)
-                                                        startExpanded = false
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    // End period dropdown
-                                    var endExpanded by remember { mutableStateOf(false) }
-                                    ExposedDropdownMenuBox(
+                                    GlassTextField(
+                                        value = "第${draft.endPeriod}节",
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = "结束节",
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = endExpanded) },
+                                        fieldModifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                    )
+                                    ExposedDropdownMenu(
                                         expanded = endExpanded,
-                                        onExpandedChange = { endExpanded = it },
-                                        modifier = Modifier.weight(1f)
+                                        onDismissRequest = { endExpanded = false }
                                     ) {
-                                        OutlinedTextField(
-                                            value = "第${draft.endPeriod}节",
-                                            onValueChange = {},
-                                            readOnly = true,
-                                            label = { Text("结束节", fontSize = 10.sp) },
-                                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = endExpanded) },
-                                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                        )
-                                        ExposedDropdownMenu(
-                                            expanded = endExpanded,
-                                            onDismissRequest = { endExpanded = false }
-                                        ) {
-                                            (draft.startPeriod..periodTable.periodsPerDay).forEach { p ->
-                                                DropdownMenuItem(
-                                                    text = { Text("第${p}节 (${periodTable.slotOf(p)?.endTime ?: "--"})") },
-                                                    onClick = {
-                                                        slotDrafts[index] = draft.copy(endPeriod = p)
-                                                        endExpanded = false
-                                                    }
-                                                )
-                                            }
+                                        (draft.startPeriod..periodTable.periodsPerDay).forEach { p ->
+                                            DropdownMenuItem(
+                                                text = { Text("第${p}节 (${periodTable.slotOf(p)?.endTime ?: "--"})") },
+                                                onClick = {
+                                                    slotDrafts[index] = draft.copy(endPeriod = p)
+                                                    endExpanded = false
+                                                }
+                                            )
                                         }
                                     }
                                 }
+                            }
 
-                                Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
 
-                                val timeText = periodTable.timeRangeText(draft.startPeriod, draft.endPeriod)
-                                Text(
-                                    text = "$timeText · 共 ${draft.endPeriod - draft.startPeriod + 1} 节",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            val timeText = periodTable.timeRangeText(draft.startPeriod, draft.endPeriod)
+                            Text(
+                                text = "$timeText · 共 ${draft.endPeriod - draft.startPeriod + 1} 节",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            // 开课周次：每周 / 单周 / 双周 / 第 a–b 周 / 自定义
+                            Text(
+                                text = "开课周次",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-
-                                Spacer(modifier = Modifier.height(6.dp))
-
-                                // 开课周次：每周 / 单周 / 双周 / 第 a–b 周 / 自定义
-                                Text(
-                                    text = "开课周次",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                )
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    WeekPreset.entries.forEach { preset ->
-                                        FilterChip(
-                                            selected = draft.weeks == preset.resolve(totalWeeks),
-                                            onClick = {
-                                                slotDrafts[index] = draft.copy(weeks = preset.resolve(totalWeeks))
-                                            },
-                                            label = { Text(preset.label, fontSize = 10.sp) },
-                                            shape = RoundedCornerShape(10.dp),
-                                            colors = micaChipColors(),
-                                            border = micaChipBorder(draft.weeks == preset.resolve(totalWeeks))
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = if (draft.weeks.isEmpty()) "未指定（按每周处理）"
-                                    else WeekSet.describe(draft.weeks, totalWeeks),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-
-                                Spacer(modifier = Modifier.height(6.dp))
-
-                                var customWeeks by remember(draft.weeks, totalWeeks) {
-                                    mutableStateOf(
-                                        if (draft.weeks.isEmpty()) "" else draft.weeks.sorted().joinToString(",")
-                                    )
-                                }
-                                OutlinedTextField(
-                                    value = customWeeks,
-                                    onValueChange = {
-                                        customWeeks = it
-                                        val parsed = WeekSet.parse(it.ifBlank { null }, totalWeeks)
-                                        if (parsed.issue == null) {
-                                            slotDrafts[index] = draft.copy(weeks = parsed.weeks)
+                            )
+                            Spacer(modifier = Modifier.height(5.dp))
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                WeekPreset.entries.forEach { preset ->
+                                    GlassChoiceChip(
+                                        label = preset.label,
+                                        selected = draft.weeks == preset.resolve(totalWeeks),
+                                        subtle = true,
+                                        onClick = {
+                                            slotDrafts[index] = draft.copy(weeks = preset.resolve(totalWeeks))
                                         }
-                                    },
-                                    label = { Text("自定义周次（留空=每周）") },
-                                    placeholder = { Text("如 1,3,5 或 1-8") },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    singleLine = true
-                                )
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = if (draft.weeks.isEmpty()) "未指定（按每周处理）"
+                                else WeekSet.describe(draft.weeks, totalWeeks),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
 
-                                OutlinedTextField(
-                                    value = draft.classroom,
-                                    onValueChange = { slotDrafts[index] = draft.copy(classroom = it) },
-                                    label = { Text("本时段教室（留空用默认）") },
-                                    placeholder = { Text(classroom.ifBlank { "如：信息楼304" }) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    singleLine = true
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            var customWeeks by remember(draft.weeks, totalWeeks) {
+                                mutableStateOf(
+                                    if (draft.weeks.isEmpty()) "" else draft.weeks.sorted().joinToString(",")
                                 )
                             }
+                            GlassTextField(
+                                value = customWeeks,
+                                onValueChange = {
+                                    customWeeks = it
+                                    val parsed = WeekSet.parse(it.ifBlank { null }, totalWeeks)
+                                    if (parsed.issue == null) {
+                                        slotDrafts[index] = draft.copy(weeks = parsed.weeks)
+                                    }
+                                },
+                                label = "自定义周次（留空=每周）",
+                                placeholder = "如 1,3,5 或 1-8",
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            GlassTextField(
+                                value = draft.classroom,
+                                onValueChange = { slotDrafts[index] = draft.copy(classroom = it) },
+                                label = "本时段教室（留空用默认）",
+                                placeholder = classroom.ifBlank { "如：信息楼304" },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
                         }
                     }
                 }
@@ -544,66 +536,74 @@ fun CourseEditDialog(
                     text = "待办联动",
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
+                        color = LimeGreenOnLight
                     )
                 )
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
-                        .padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(OverlaySurfaceLight)
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { autoPreStudy = !autoPreStudy }
+                            .padding(vertical = 8.dp)
                     ) {
-                        Checkbox(checked = autoPreStudy, onCheckedChange = { autoPreStudy = it })
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text("课前预习", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
                             Text("上课前自动生成", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        CompactSwitch(checked = autoPreStudy, onCheckedChange = { autoPreStudy = it })
                     }
+
+                    GlassOverlayDivider()
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { autoPostHomework = !autoPostHomework }
+                            .padding(vertical = 8.dp)
                     ) {
-                        Checkbox(checked = autoPostHomework, onCheckedChange = { autoPostHomework = it })
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text("课后作业", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
                             Text("课后自动生成", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        CompactSwitch(checked = autoPostHomework, onCheckedChange = { autoPostHomework = it })
                     }
+
+                    GlassOverlayDivider()
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { autoLabReport = !autoLabReport }
+                            .padding(vertical = 8.dp)
                     ) {
-                        Checkbox(checked = autoLabReport, onCheckedChange = { autoLabReport = it })
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text("实验报告", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
                             Text("实验课自动生成", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        CompactSwitch(checked = autoLabReport, onCheckedChange = { autoLabReport = it })
                     }
                 }
             }
         },
         confirmButton = {
-            Button(
+            GlassPrimaryButton(
+                text = "保存课程",
+                enabled = name.isNotBlank(),
                 onClick = {
-                    if (name.isBlank()) return@Button
+                    if (name.isBlank()) return@GlassPrimaryButton
                     val courseToSave = (initialCourse ?: CourseEntity(
                         name = name.trim(),
                         category = category,
@@ -646,20 +646,14 @@ fun CourseEditDialog(
 
                     onSave(courseToSave, slotsToSave)
                 },
-                modifier = Modifier.testTag("save_course_button"),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-            ) {
-                Text("保存课程", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
-            }
+                testTag = "save_course_button"
+            )
         },
         dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            GlassQuietButton(
+                text = "取消",
+                onClick = onDismiss
+            )
         }
     )
 }
@@ -717,22 +711,19 @@ fun DeleteCourseConfirmDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            GlassTonalButton(
+                text = "删除",
+                destructive = true,
                 onClick = onConfirm,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.testTag("delete_course_confirm_button")
-            ) {
-                Text("删除", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-            }
+                testTag = "delete_course_confirm_button"
+            )
         },
         dismissButton = {
-            TextButton(
+            GlassQuietButton(
+                text = "取消",
                 onClick = onDismiss,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.testTag("delete_course_cancel_button")
-            ) {
-                Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+                testTag = "delete_course_cancel_button"
+            )
         }
     )
 }

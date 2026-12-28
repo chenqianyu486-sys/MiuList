@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.LimeGreenOnLight
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.GuideTarget
 import com.example.ui.viewmodel.resolveVisibleGuideTarget
@@ -306,7 +307,7 @@ fun OnboardingGuide(
                                 imageVector = s.icon,
                                 contentDescription = null,
                                 modifier = Modifier.size(21.dp),
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = LimeGreenOnLight
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))

@@ -120,7 +120,7 @@ val DefaultWallpaperGradient: WallpaperGradient = WallpaperPresets.DEFAULT.gradi
  *
  * 填纯白会让弹层在浅黄—浅紫的壁纸上显出一块明显的白，所以取壁纸中段调。
  */
-private val HazeFallbackBg = Color(0xFFF2EDEA)
+internal val HazeFallbackBg = Color(0xFFF2EDEA)
 
 /**
  * haze 的共享状态：MainActivity 在包住整个页面的 Box 上 hazeSource，

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -39,9 +40,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import com.example.ui.theme.cardRevealAt
+import com.example.ui.theme.LocalGlassHazeState
+import com.example.ui.theme.ScrollEdgeFade
+import com.example.ui.theme.rememberScrollEdgeFadeSource
+import com.example.ui.theme.scrollEdgeSource
+import com.example.ui.theme.ScrollToTopEffect
 import com.example.ui.theme.rememberScrollRevealEnabled
 import com.example.ui.theme.scrollRevealAt
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +73,7 @@ import com.example.ui.theme.CardBlockGap
 import com.example.ui.theme.CardListGap
 import com.example.ui.theme.PageHInset
 import com.example.ui.theme.LocalCardRevealProgress
+import com.example.ui.theme.LocalWallpaperIsCustom
 import com.example.ui.theme.StarInk
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.controlSurface
@@ -206,6 +216,10 @@ private fun SelectableChip(
     Box(
         modifier = modifier
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .semantics {
+                this.selected = selected
+                this.role = androidx.compose.ui.semantics.Role.Tab
+            }
             .controlSurface(
                 shape = shape,
                 color = if (selected) MaterialTheme.colorScheme.primary else ChipSurfaceNeutral,
@@ -395,9 +409,20 @@ private fun TaskGroupHeader(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isCustomWallpaper = LocalWallpaperIsCustom.current
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (isCustomWallpaper) {
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.56f))
+                        .padding(horizontal = 8.dp)
+                } else {
+                    Modifier
+                }
+            )
             .clickable(onClick = onToggle)
             .padding(end = 2.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -472,13 +497,17 @@ fun ChecklistScreen(
      */
     highlightedTaskId: Long? = null,
     highlightRequest: Long = 0L,
+    /** 再点一次浮岛上的「清单」时 +1：滚回顶部。 */
+    scrollToTopRequest: Int = 0,
+    listState: LazyListState = rememberLazyListState(),
+    collapsedGroups: Set<String>? = null,
+    onCollapsedGroupsChange: ((Set<String>) -> Unit)? = null,
+    onClearFilters: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val cardRevealProgress = LocalCardRevealProgress.current
-    // 滚动浮现要读列表的滚动位置，所以得有 listState。
-    // 「从下方滚入」的淡入 + 轻微放大见 [scrollRevealAt]。
-    val listState = rememberLazyListState()
     val scrollRevealEnabled = rememberScrollRevealEnabled(listState)
+    ScrollToTopEffect(scrollToTopRequest) { listState.animateScrollToItem(0) }
 
     // 通知定位后的高亮。只活一小会儿：它回答的是「你点的那条在这里」，
     // 不是给这条待办加一个永久装饰。
@@ -523,13 +552,18 @@ fun ChecklistScreen(
     // 刻意留在 Composable 里不进 ViewModel：它是浏览时的一次性操作，
     // 换筛选条件时同一组不该自己弹开，所以状态要活过 filter 的变化。
     // 键里带了分组模式前缀，所以切模式不会把另一模式的折叠状态带过来。
-    var collapsedGroups by remember { mutableStateOf(emptySet<String>()) }
+    var localCollapsedGroups by remember { mutableStateOf(emptySet<String>()) }
+    val activeCollapsedGroups = collapsedGroups ?: localCollapsedGroups
+    val updateCollapsedGroups: (Set<String>) -> Unit = { next ->
+        if (onCollapsedGroupsChange != null) onCollapsedGroupsChange(next)
+        else localCollapsedGroups = next
+    }
 
     // 先把所有组展开再定位：目标很可能落在某个用户上次折起来的组里，
     // 不展开的话滚动找不到它，表现成「点了通知，列表根本没动」。
     LaunchedEffect(highlightRequest) {
         if (highlightRequest <= 0L) return@LaunchedEffect
-        collapsedGroups = emptySet()
+        updateCollapsedGroups(emptySet())
         activeHighlightTaskId = highlightedTaskId
     }
 
@@ -543,7 +577,7 @@ fun ChecklistScreen(
     val rows = remember(
         filteredTasks,
         state.groupingMode,
-        collapsedGroups,
+        activeCollapsedGroups,
         state.customTaskTypes,
         fallbackCourseColor,
         defaultInk,
@@ -552,7 +586,7 @@ fun ChecklistScreen(
         buildChecklistRows(
             tasks = filteredTasks,
             mode = state.groupingMode,
-            collapsed = collapsedGroups,
+            collapsed = activeCollapsedGroups,
             customTypes = state.customTaskTypes,
             fallbackCourseColor = fallbackCourseColor,
             defaultInk = defaultInk,
@@ -603,7 +637,13 @@ fun ChecklistScreen(
     // 拿启动这个 effect 时捕获的旧值判断，就会在组头淡到一半时把冻结表撤掉。
     val latestExitingIds by rememberUpdatedState(exitingIds)
     val latestExitingHeaders by rememberUpdatedState(exitingHeaderKeys)
-    LaunchedEffect(state.confirmingTaskComplete) {
+    LaunchedEffect(state.confirmingTaskComplete, state.currentTab) {
+        if (state.currentTab != com.example.ui.viewmodel.NavigationTab.CHECKLIST) {
+            if (latestExitingIds.isEmpty() && latestExitingHeaders.isEmpty()) {
+                frozenRows = null
+            }
+            return@LaunchedEffect
+        }
         if (state.confirmingTaskComplete != null) {
             if (frozenRows == null) frozenRows = rows
         } else {
@@ -618,7 +658,8 @@ fun ChecklistScreen(
     }
 
     // 勾完的信号从 ViewModel 来，**离场只在这里起步**（理由见 [freezeTable]）。
-    LaunchedEffect(state.pendingCompletions) {
+    LaunchedEffect(state.pendingCompletions, state.currentTab) {
+        if (state.currentTab != com.example.ui.viewmodel.NavigationTab.CHECKLIST) return@LaunchedEffect
         val pending = state.pendingCompletions
         if (pending.isEmpty()) return@LaunchedEffect
         onConsumeCompletions(pending.map { it.taskId })
@@ -641,7 +682,7 @@ fun ChecklistScreen(
     }
 
     // 离场中的行：位置取冻结表，内容取数据里活的那一份。
-    val liveById = state.tasks.associateBy { it.id }
+    val liveById = remember(state.tasks) { state.tasks.associateBy { it.id } }
     val shownRows: List<ChecklistRow> = run {
         val frozen = frozenRows ?: return@run rows
         if (exitingIds.isEmpty()) return@run frozen
@@ -811,143 +852,186 @@ fun ChecklistScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
-                }
-            }
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(CardListGap),
-                // 底部给浮岛导航留出收尾空间，内容本身仍会滚到岛底下被毛玻璃糊住
-                contentPadding = PaddingValues(bottom = islandBottomInset())
-            ) {
-                // 逐行一个 item：视口外的卡片不会被 compose，这才是真正的懒加载。
-                // animateItem 只取位移这一半：折叠时下方已有卡平滑让位；
-                // 勾掉一条时它是**第二拍**——卡片原地淡出之后，下面的卡片滚上来补位。
-                // 少了它，插入/删除都是瞬时的，视觉上是「跳」而不是「动」。
-                //
-                // 淡入淡出必须显式关掉：默认两个 spec 都是 spring，fadeOut 会在 item
-                // 离开 composition 时继续画半透明的旧卡片。而切换分组模式/筛选会一次性
-                // 把整批 key 全换掉、旧 item 同时 dispose，于是整屏旧卡片半透明地叠在
-                // 新内容上（连组头文字都留着残影）。位移动画没有这个问题——key 对不上的
-                // item 直接 dispose，位移无从谈起。
-                items(shownRows, key = { it.key }) { row ->
-                    when (row) {
-                        is ChecklistRow.Header -> TaskRowFadeOut(
-                            playing = row.key in exitingHeaderKeys,
-                            onFinished = {
-                                exitingHeaderKeys = exitingHeaderKeys - row.key
-                                frozenRows = frozenRows?.filterNot { it.key == row.key }
-                                if (exitingIds.isEmpty() && exitingHeaderKeys.isEmpty()) {
-                                    frozenRows = null
-                                }
-                            },
+                    val hasActiveFilter = state.searchQuery.isNotBlank() || state.selectedTaskTypeKey != null
+                    if (hasActiveFilter && onClearFilters != null) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Box(
                             modifier = Modifier
-                                .animateItem(
-                                    // 组头也跟着用清单页统一的那条位移：折叠时下方卡片
-                                    // 让位、勾掉一条之后补位，都是同一次「重力」，不该两种手感。
-                                    placementSpec = TaskCompleteMotion.RiseSpec,
-                                    fadeInSpec = null,
-                                    fadeOutSpec = null
+                                .clip(RoundedCornerShape(10.dp))
+                                .controlSurface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = ChipSurfaceNeutral
                                 )
-                                // 组头跟组内的卡片一起浮现：组头「啪」地出现、
-                                // 底下的卡却还在淡入，读起来是两种动画在打架。
-                                .scrollRevealAt(listState, row.key, scrollRevealEnabled)
+                                .clickable { onClearFilters() }
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                                .testTag("checklist_clear_filters_button")
                         ) {
-                            TaskGroupHeader(
-                                group = row.group,
-                                isCollapsed = row.isCollapsed,
-                                onToggle = {
-                                    collapsedGroups = if (row.isCollapsed) {
-                                        collapsedGroups - row.group.id
-                                    } else {
-                                        collapsedGroups + row.group.id
-                                    }
-                                }
-                            )
-                        }
-
-                        is ChecklistRow.Item -> TaskExitAnimation(
-                            playing = row.task.id in exitingIds,
-                            onFinished = {
-                                // 这一条走了之后，它这一组还剩几行？
-                                // 组头挂在「它上面最近的那一个 Header」之下，所以先定位这个 Header，
-                                // 再数到下一个 Header 之前还有没有别的待办——正在演的那几条
-                                // 也还在表里，所以「还剩几行」= 真实还看得见的行数。
-                                val snapshot = frozenRows ?: emptyList()
-                                val index = snapshot.indexOfFirst {
-                                    it is ChecklistRow.Item && it.task.id == row.task.id
-                                }
-                                val headerKey = if (index >= 0) {
-                                    snapshot.subList(0, index)
-                                        .lastOrNull { it is ChecklistRow.Header }
-                                        ?.key
-                                } else {
-                                    null
-                                }
-                                val rowsLeftInGroup = if (index >= 0) {
-                                    snapshot.drop(index + 1)
-                                        .takeWhile { it !is ChecklistRow.Header }
-                                        .count { it is ChecklistRow.Item }
-                                } else {
-                                    1
-                                }
-
-                                exitingIds = exitingIds - row.task.id
-                                frozenRows = snapshot.filterNot {
-                                    it is ChecklistRow.Item && it.task.id == row.task.id
-                                }
-                                if (headerKey != null && rowsLeftInGroup == 0) {
-                                    // 整组都走完了：组头跟着淡出（卡先淡完，它再退），
-                                    // 淡完才把它从表里摘掉，然后下面的组滚上来。
-                                    exitingHeaderKeys = exitingHeaderKeys + headerKey
-                                } else if (exitingIds.isEmpty() && exitingHeaderKeys.isEmpty()) {
-                                    // 最后一个演完才放行：列表回到按数据重建的那一份
-                                    frozenRows = null
-                                }
-                            },
-                            // 位移挂在**这一行的根**上：卡片淡出之后才用得上，
-                            // 由它把下面的卡片**滚上来**补位——节奏见
-                            // [TaskCompleteMotion.RiseSpec]（比淡出慢一截，
-                            // 让「让位」成为一眼看得见的第二拍）。
-                            // 淡入淡出依旧关着，见上面的理由。
-                            modifier = Modifier
-                                .animateItem(
-                                    placementSpec = TaskCompleteMotion.RiseSpec,
-                                    fadeInSpec = null,
-                                    fadeOutSpec = null
-                                )
-                                .cardRevealAt(
-                                    cardRevealProgress,
-                                    revealOrderByRowKey[row.key] ?: 0
-                                )
-                                // 从下方滚进来时淡入 + 轻微放大（微微「浮出」）。
-                                .scrollRevealAt(listState, row.key, scrollRevealEnabled)
-                                // 卡片与页面左边距对齐，不再比组头缩进
-                                .padding(start = GROUP_CONTENT_INSET)
-                        ) {
-                            TaskItemCard(
-                                task = row.task,
-                                customTypes = state.customTaskTypes,
-                                onToggleComplete = {
-                                    // 点下去就先冻表：晚一帧，这张表里它已经被排到末尾了。
-                                    // 离场等信号来了才演，见上面的 [freezeTable]。
-                                    if (!row.task.isCompleted) freezeTable()
-                                    onToggleTaskComplete(row.task)
-                                },
-                                onToggleStar = { onToggleTaskStar(row.task) },
-                                onOpenDetail = { onInspectTask(row.task) },
-                                highlighted = activeHighlightTaskId == row.task.id
+                            Text(
+                                text = "清除筛选",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
                 }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                val hazeState = LocalGlassHazeState.current
+                val edgeSource = rememberScrollEdgeFadeSource()
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .scrollEdgeSource(edgeSource, hazeState),
+                    verticalArrangement = Arrangement.spacedBy(CardListGap),
+                    // 底部给浮岛导航留出收尾空间，内容本身仍会滚到岛底下被毛玻璃糊住
+                    contentPadding = PaddingValues(bottom = islandBottomInset())
+                ) {
+                    // 逐行一个 item：视口外的卡片不会被 compose，这才是真正的懒加载。
+                    // animateItem 只取位移这一半：折叠时下方已有卡平滑让位；
+                    // 勾掉一条时它是**第二拍**——卡片原地淡出之后，下面的卡片滚上来补位。
+                    // 少了它，插入/删除都是瞬时的，视觉上是「跳」而不是「动」。
+                    //
+                    // 淡入淡出必须显式关掉：默认两个 spec 都是 spring，fadeOut 会在 item
+                    // 离开 composition 时继续画半透明的旧卡片。而切换分组模式/筛选会一次性
+                    // 把整批 key 全换掉、旧 item 同时 dispose，于是整屏旧卡片半透明地叠在
+                    // 新内容上（连组头文字都留着残影）。位移动画没有这个问题——key 对不上的
+                    // item 直接 dispose，位移无从谈起。
+                    items(
+                        items = shownRows,
+                        key = { it.key },
+                        contentType = { row -> if (row is ChecklistRow.Header) "header" else "task" }
+                    ) { row ->
+                        when (row) {
+                            is ChecklistRow.Header -> TaskRowFadeOut(
+                                playing = row.key in exitingHeaderKeys,
+                                onFinished = {
+                                    exitingHeaderKeys = exitingHeaderKeys - row.key
+                                    frozenRows = frozenRows?.filterNot { it.key == row.key }
+                                    if (exitingIds.isEmpty() && exitingHeaderKeys.isEmpty()) {
+                                        frozenRows = null
+                                    }
+                                },
+                                modifier = Modifier
+                                    .animateItem(
+                                        // 组头也跟着用清单页统一的那条位移：折叠时下方卡片
+                                        // 让位、勾掉一条之后补位，都是同一次「重力」，不该两种手感。
+                                        placementSpec = TaskCompleteMotion.RiseSpec,
+                                        fadeInSpec = null,
+                                        fadeOutSpec = null
+                                    )
+                                    // 组头跟组内的卡片一起浮现：组头「啪」地出现、
+                                    // 底下的卡却还在淡入，读起来是两种动画在打架。
+                                    .scrollRevealAt(listState, row.key, scrollRevealEnabled)
+                            ) {
+                                TaskGroupHeader(
+                                    group = row.group,
+                                    isCollapsed = row.isCollapsed,
+                                    onToggle = {
+                                        updateCollapsedGroups(
+                                            if (row.isCollapsed) {
+                                                activeCollapsedGroups - row.group.id
+                                            } else {
+                                                activeCollapsedGroups + row.group.id
+                                            }
+                                        )
+                                    }
+                                )
+                            }
 
-                item {
-                    Spacer(modifier = Modifier.height(20.dp))
+                            is ChecklistRow.Item -> TaskExitAnimation(
+                                playing = row.task.id in exitingIds,
+                                onFinished = {
+                                    // 这一条走了之后，它这一组还剩几行？
+                                    // 组头挂在「它上面最近的那一个 Header」之下，所以先定位这个 Header，
+                                    // 再数到下一个 Header 之前还有没有别的待办——正在演的那几条
+                                    // 也还在表里，所以「还剩几行」= 真实还看得见的行数。
+                                    val snapshot = frozenRows ?: emptyList()
+                                    val index = snapshot.indexOfFirst {
+                                        it is ChecklistRow.Item && it.task.id == row.task.id
+                                    }
+                                    val headerKey = if (index >= 0) {
+                                        snapshot.subList(0, index)
+                                            .lastOrNull { it is ChecklistRow.Header }
+                                            ?.key
+                                    } else {
+                                        null
+                                    }
+                                    val rowsLeftInGroup = if (index >= 0) {
+                                        snapshot.drop(index + 1)
+                                            .takeWhile { it !is ChecklistRow.Header }
+                                            .count { it is ChecklistRow.Item }
+                                    } else {
+                                        1
+                                    }
+
+                                    exitingIds = exitingIds - row.task.id
+                                    frozenRows = snapshot.filterNot {
+                                        it is ChecklistRow.Item && it.task.id == row.task.id
+                                    }
+                                    if (headerKey != null && rowsLeftInGroup == 0) {
+                                        // 整组都走完了：组头跟着淡出（卡先淡完，它再退），
+                                        // 淡完才把它从表里摘掉，然后下面的组滚上来。
+                                        exitingHeaderKeys = exitingHeaderKeys + headerKey
+                                    } else if (exitingIds.isEmpty() && exitingHeaderKeys.isEmpty()) {
+                                        // 最后一个演完才放行：列表回到按数据重建的那一份
+                                        frozenRows = null
+                                    }
+                                },
+                                // 位移挂在**这一行的根**上：卡片淡出之后才用得上，
+                                // 由它把下面的卡片**滚上来**补位——节奏见
+                                // [TaskCompleteMotion.RiseSpec]（比淡出慢一截，
+                                // 让「让位」成为一眼看得见的第二拍）。
+                                // 淡入淡出依旧关着，见上面的理由。
+                                modifier = Modifier
+                                    .animateItem(
+                                        placementSpec = TaskCompleteMotion.RiseSpec,
+                                        fadeInSpec = null,
+                                        fadeOutSpec = null
+                                    )
+                                    .cardRevealAt(
+                                        cardRevealProgress,
+                                        revealOrderByRowKey[row.key] ?: 0
+                                    )
+                                    // 从下方滚进来时淡入 + 轻微放大（微微「浮出」）。
+                                    .scrollRevealAt(listState, row.key, scrollRevealEnabled)
+                                    // 卡片与页面左边距对齐，不再比组头缩进
+                                    .padding(start = GROUP_CONTENT_INSET)
+                            ) {
+                                TaskItemCard(
+                                    task = row.task,
+                                    customTypes = state.customTaskTypes,
+                                    onToggleComplete = {
+                                        // 点下去就先冻表：晚一帧，这张表里它已经被排到末尾了。
+                                        // 离场等信号来了才演，见上面的 [freezeTable]。
+                                        if (!row.task.isCompleted) freezeTable()
+                                        onToggleTaskComplete(row.task)
+                                    },
+                                    onToggleStar = { onToggleTaskStar(row.task) },
+                                    onOpenDetail = { onInspectTask(row.task) },
+                                    highlighted = activeHighlightTaskId == row.task.id
+                                )
+                            }
+                        }
+                    }
+
+                    item {
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
                 }
+
+                // 滚过之后，列表在筛选 chip 下缘处化开；回到顶部收干净。
+                ScrollEdgeFade(
+                    listState = listState,
+                    source = edgeSource,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
             }
         }
     }

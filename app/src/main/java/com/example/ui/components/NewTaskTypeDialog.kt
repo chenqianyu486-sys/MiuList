@@ -11,16 +11,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -31,13 +26,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.TaskTypePalettes
-import com.example.ui.theme.ChipSurfaceNeutral
 
 /**
  * 新建一个待办类型。
@@ -66,46 +59,21 @@ fun NewTaskTypeDialog(
         title = {
             Text(
                 text = "新建待办分类",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface
             )
         },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // 用 BasicTextField 而不是 OutlinedTextField：
-                // 这里只有一行短输入，OutlinedTextField 按自己的 MinHeight
-                // 顶起来的上下留白比文字本身还高（待办编辑弹层里有同样的记录）。
-                val shape = RoundedCornerShape(12.dp)
-                BasicTextField(
+                GlassTextField(
                     value = label,
                     onValueChange = { label = it },
+                    placeholder = "如：读书笔记、小组作业",
                     singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(shape)
-                        .background(ChipSurfaceNeutral)
-                        .padding(horizontal = 12.dp, vertical = 11.dp)
-                        .testTag("new_task_type_label_input"),
-                    decorationBox = { inner ->
-                        Box {
-                            if (label.isEmpty()) {
-                                Text(
-                                    text = "如：读书笔记、小组作业",
-                                    fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            inner()
-                        }
-                    }
+                    testTag = "new_task_type_label_input"
                 )
 
                 Column {
@@ -159,24 +127,18 @@ fun NewTaskTypeDialog(
             }
         },
         confirmButton = {
-            Button(
+            GlassPrimaryButton(
+                text = "创建",
                 onClick = { onCreate(trimmed, paletteIndex) },
                 enabled = trimmed.isNotEmpty(),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                modifier = Modifier.testTag("create_task_type_button")
-            ) {
-                Text(
-                    text = "创建",
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimary
-                )
-            }
+                testTag = "create_task_type_button"
+            )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) {
-                Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            GlassQuietButton(
+                text = "取消",
+                onClick = onDismiss
+            )
         }
     )
 }
@@ -211,18 +173,18 @@ fun DeleteTaskTypeConfirmDialog(
             )
         },
         confirmButton = {
-            TextButton(
+            GlassTonalButton(
+                text = "删除",
+                destructive = true,
                 onClick = onConfirm,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.testTag("confirm_delete_task_type_button")
-            ) {
-                Text("删除", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-            }
+                testTag = "confirm_delete_task_type_button"
+            )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) {
-                Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            GlassQuietButton(
+                text = "取消",
+                onClick = onDismiss
+            )
         }
     )
 }

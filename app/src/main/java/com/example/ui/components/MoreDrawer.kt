@@ -1,15 +1,18 @@
 package com.example.ui.components
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +60,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -64,11 +69,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.calendar.EpochDays
@@ -78,6 +85,14 @@ import com.example.ui.theme.LimeGreenTileFaint
 import com.example.ui.theme.PageHInset
 import com.example.ui.theme.TextTertiary
 import com.example.ui.theme.TextSecondary
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.example.ui.theme.LocalGlassHazeState
+import com.example.ui.theme.ScrollEdgeFade
+import com.example.ui.theme.rememberScrollEdgeFadeSource
+import com.example.ui.theme.scrollEdgeSource
+import com.example.ui.theme.expandedTouchTarget
+import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 import com.example.ui.theme.glassSurface
 import com.example.ui.theme.rememberContentMaxWidth
 import com.example.ui.viewmodel.MainUiState
@@ -155,7 +170,25 @@ fun MoreDrawer(
     // 系统返回键 = 收起这一页，而不是退出 App。
     // 少了这一行，用户在抽屉里按返回会直接回到桌面——这是全屏覆盖层最常见的
     // 漏项，而且只有真按一次键才会发现，单测和编译都测不出来。
-    BackHandler(enabled = visible) { onDismiss() }
+    //
+    // 返回手势跟手时只把整页淡一点（到 0.9），不做位移：这一页和它的开合一样，
+    // 全屏层没有可辨认的边界，位移读起来只会像被拖走了一段。
+    val backScope = rememberCoroutineScope()
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    PredictiveBackHandler(enabled = visible) { progress ->
+        try {
+            progress.collect { backProgress = it.progress }
+            onDismiss()
+        } catch (e: CancellationException) {
+            backScope.launch {
+                Animatable(backProgress).animateTo(0f, spring(dampingRatio = 0.9f)) {
+                    backProgress = value
+                }
+            }
+            throw e
+        }
+    }
+    LaunchedEffect(visible) { if (visible) backProgress = 0f }
 
     AnimatedVisibility(
         visible = visible,
@@ -173,6 +206,7 @@ fun MoreDrawer(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer { alpha = 1f - 0.1f * backProgress }
                 .glassSurface(
                     shape = RoundedCornerShape(0.dp),
                     blurRadius = 96.dp,
@@ -195,10 +229,15 @@ fun MoreDrawer(
                 contentAlignment = Alignment.TopCenter
             ) {
             val contentMaxWidth = rememberContentMaxWidth()
+            val drawerListState = rememberLazyListState()
+            val drawerHazeState = LocalGlassHazeState.current
+            val drawerEdgeSource = rememberScrollEdgeFadeSource()
             LazyColumn(
+                state = drawerListState,
                 modifier = Modifier
                     .widthIn(max = contentMaxWidth)
                     .fillMaxWidth()
+                    .scrollEdgeSource(drawerEdgeSource, drawerHazeState)
                     .padding(horizontal = PageHInset),
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
@@ -219,21 +258,15 @@ fun MoreDrawer(
                             Spacer(modifier = Modifier.weight(1f))
                             // 关闭是这一页自己的落点：点遮罩已经不存在了，
                             // 系统返回键是另一条路。
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .clickable { onDismiss() }
-                                    .testTag("more_drawer_close_button"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Close,
-                                    contentDescription = "关闭",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
+                            DrawerIconAction(
+                                icon = Icons.Outlined.Close,
+                                description = "关闭",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                size = 30.dp,
+                                touchWidth = 44.dp,
+                                testTag = "more_drawer_close_button",
+                                onClick = onDismiss
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(CardBlockGap))
@@ -430,6 +463,14 @@ fun MoreDrawer(
                     )
                 }
             }
+            ScrollEdgeFade(
+                listState = drawerListState,
+                source = drawerEdgeSource,
+                modifier = Modifier
+                    .widthIn(max = contentMaxWidth)
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+            )
             }
         }
     }
@@ -804,33 +845,62 @@ private fun CourseDrawerRow(
             )
         }
         Spacer(modifier = Modifier.width(6.dp))
+        // 编辑与删除并排紧挨着：可点范围只往上下放大，横向放大会让两颗互相压住。
+        DrawerIconAction(
+            icon = Icons.Outlined.Edit,
+            description = "编辑课程",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            size = 32.dp,
+            touchWidth = 32.dp,
+            testTag = "drawer_course_edit_${course.id}",
+            onClick = onEdit
+        )
+        DrawerIconAction(
+            icon = Icons.Outlined.DeleteOutline,
+            description = "删除课程",
+            tint = MaterialTheme.colorScheme.error,
+            size = 32.dp,
+            touchWidth = 32.dp,
+            testTag = "drawer_course_delete_${course.id}",
+            onClick = onDelete
+        )
+    }
+}
+
+/**
+ * 抽屉里的小图标按钮：可点范围比占位大（[touchWidth] × 44dp），
+ * 按压反馈只画在 [size] 那一块圆角上 —— 看上去和原来一样，只是更好点中。
+ */
+@Composable
+private fun DrawerIconAction(
+    icon: ImageVector,
+    description: String,
+    tint: Color,
+    size: Dp,
+    touchWidth: Dp,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .size(size)
+            .expandedTouchTarget(minWidth = touchWidth, minHeight = 44.dp)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
         Box(
             modifier = Modifier
-                .size(32.dp)
+                .size(size)
                 .clip(RoundedCornerShape(9.dp))
-                .clickable { onEdit() }
-                .testTag("drawer_course_edit_${course.id}"),
+                .indication(interaction, LocalIndication.current),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Outlined.Edit,
-                contentDescription = "编辑课程",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(17.dp)
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .clickable { onDelete() }
-                .testTag("drawer_course_delete_${course.id}"),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.DeleteOutline,
-                contentDescription = "删除课程",
-                tint = MaterialTheme.colorScheme.error,
+                imageVector = icon,
+                contentDescription = description,
+                tint = tint,
                 modifier = Modifier.size(17.dp)
             )
         }

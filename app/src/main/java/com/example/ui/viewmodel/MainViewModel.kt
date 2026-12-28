@@ -452,7 +452,24 @@ private val ruleFlow = combine(
     fun openWeekPicker() = _uiState.update { it.copy(isWeekPickerDialogOpen = true) }
     fun closeWeekPicker() = _uiState.update { it.copy(isWeekPickerDialogOpen = false) }
 
-    fun clearUserMessage() = _uiState.update { it.copy(userMessage = null) }
+    fun clearUserMessage() = _uiState.update { it.copy(userMessage = null, userMessageUndo = null) }
+
+    fun showMessage(message: String) = _uiState.update {
+        it.copy(userMessage = message, userMessageUndo = null)
+    }
+
+    fun performUndo() {
+        val undo = _uiState.value.userMessageUndo ?: return
+        _uiState.update { it.copy(userMessage = null, userMessageUndo = null) }
+        when (val kind = undo.kind) {
+            is UndoKind.RestoreDeletedTask -> viewModelScope.launch {
+                taskRepo.insertTask(kind.task.copy(id = 0L))
+            }
+            is UndoKind.RevertCompletedTask -> viewModelScope.launch {
+                taskRepo.toggleTaskComplete(kind.taskId, currentStatus = true)
+            }
+        }
+    }
 
     // ------------------------------------------------------------ 通知点击跳转
 
@@ -606,9 +623,18 @@ private val ruleFlow = combine(
         //
         // 而且必须记在写库**之前**：清单页要先把这一行留在原位演完，
         // 等数据库那边「已完成」回流时，它才不会先消失一下、再冒出来演一遍。
+        val offerUndo = !task.isCompleted && !taskCompleteConfirmPref.isEnabled
         if (!task.isCompleted) {
             _uiState.update { state ->
-                state.copy(pendingCompletions = state.pendingCompletions + PendingCompletion(task.id))
+                state.copy(
+                    pendingCompletions = state.pendingCompletions + PendingCompletion(task.id),
+                    userMessage = if (offerUndo) "已完成「${task.title}」" else state.userMessage,
+                    userMessageUndo = if (offerUndo) {
+                        UndoAction(kind = UndoKind.RevertCompletedTask(task.id))
+                    } else {
+                        state.userMessageUndo
+                    }
+                )
             }
         }
         viewModelScope.launch {
@@ -733,7 +759,13 @@ private val ruleFlow = combine(
 
     fun deleteTask(task: TaskEntity) = viewModelScope.launch {
         taskRepo.deleteTask(task)
-        _uiState.update { it.copy(userMessage = "待办已删除", taskEditor = null) }
+        _uiState.update {
+            it.copy(
+                userMessage = "待办已删除",
+                userMessageUndo = UndoAction(kind = UndoKind.RestoreDeletedTask(task)),
+                taskEditor = null
+            )
+        }
     }
 
     // ------------------------------------------------------------ 课程

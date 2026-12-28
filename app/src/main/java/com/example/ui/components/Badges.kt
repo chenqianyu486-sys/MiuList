@@ -1,7 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -13,6 +16,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
@@ -26,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.CustomTaskType
 import com.example.data.model.TaskTypes
 import com.example.ui.theme.StarInk
+import com.example.ui.theme.expandedTouchTarget
 
 fun parseColor(hex: String, fallback: Color = Color(0xFFBCE472)): Color {
     return try {
@@ -142,54 +147,75 @@ fun TaskStarToggle(
      * 未标星时垫在描边下面那层**半透明填色**（通常是卡片主题色）。
      * null = 星体不填色，只有描边（课程详情弹层里那排待办就是这个用法）。
      */
-    unstarredFill: Color? = null
+    unstarredFill: Color? = null,
+    /**
+     * 可点范围（布局占位仍是 [size]）。星只有 24dp，又紧贴整卡的点击区，
+     * 稍偏一点就成了「打开详情」——所以手感上要比看起来大一圈。
+     */
+    touchSize: Dp = 44.dp
 ) {
     val description = if (isStarred) "取消星标" else "标星"
+    // 点击范围放大了，按压反馈仍只画在星本身那一块，看上去和原来一样。
+    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .size(size)
-            .clickable { onToggle() }
+            .expandedTouchTarget(touchSize)
+            .clickable(interactionSource = interaction, indication = null) { onToggle() }
             // 无障碍描述挂在**带 tag 的这一层**：星体和描边是两层图标，
             // 描述若留在图标上，测试和读屏都找不到「标星 / 取消星标」这个动作。
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
     ) {
-        if (isStarred) {
-            Icon(
-                imageVector = Icons.Rounded.Star,
-                contentDescription = null,
-                tint = StarInk,
-                modifier = Modifier.size(size)
-            )
-        } else {
-            if (unstarredFill != null) {
-                // 白色描边 = 略大一点的纯白星垫在下面，粉彩星压在上面。
-                //
-                // 为什么不用 Material 的 Outlined.Star 当描边：它那圈描边在 24dp 上
-                // 几乎把星体整个填满（实测画出来是一颗实心白星），压在粉彩上等于
-                // 粉彩全被盖住——星标还是白的，压根没染上色。
-                // 「大一号的白星 + 缩回去的粉彩星」才真正得到「白只留描线」的那颗星。
-                Icon(
-                    imageVector = Icons.Rounded.Star,
-                    contentDescription = null,
-                    tint = unstarredColor,
-                    modifier = Modifier.size(size).scale(StarRimScale)
-                )
-                Icon(
-                    imageVector = Icons.Rounded.Star,
-                    contentDescription = null,
-                    tint = unstarredFill,
-                    modifier = Modifier.size(size)
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Outlined.Star,
-                    contentDescription = null,
-                    tint = unstarredColor,
-                    modifier = Modifier.size(size)
-                )
-            }
+        Box(
+            modifier = Modifier.size(size).indication(interaction, LocalIndication.current),
+            contentAlignment = Alignment.Center
+        ) {
+            StarGlyph(isStarred, size, unstarredColor, unstarredFill)
         }
+    }
+}
+
+@Composable
+private fun StarGlyph(
+    isStarred: Boolean,
+    size: Dp,
+    unstarredColor: Color,
+    unstarredFill: Color?
+) {
+    if (isStarred) {
+        Icon(
+            imageVector = Icons.Rounded.Star,
+            contentDescription = null,
+            tint = StarInk,
+            modifier = Modifier.size(size)
+        )
+    } else if (unstarredFill != null) {
+        // 白色描边 = 略大一点的纯白星垫在下面，粉彩星压在上面。
+        //
+        // 为什么不用 Material 的 Outlined.Star 当描边：它那圈描边在 24dp 上
+        // 几乎把星体整个填满（实测画出来是一颗实心白星），压在粉彩上等于
+        // 粉彩全被盖住——星标还是白的，压根没染上色。
+        // 「大一号的白星 + 缩回去的粉彩星」才真正得到「白只留描线」的那颗星。
+        Icon(
+            imageVector = Icons.Rounded.Star,
+            contentDescription = null,
+            tint = unstarredColor,
+            modifier = Modifier.size(size).scale(StarRimScale)
+        )
+        Icon(
+            imageVector = Icons.Rounded.Star,
+            contentDescription = null,
+            tint = unstarredFill,
+            modifier = Modifier.size(size)
+        )
+    } else {
+        Icon(
+            imageVector = Icons.Outlined.Star,
+            contentDescription = null,
+            tint = unstarredColor,
+            modifier = Modifier.size(size)
+        )
     }
 }
 
