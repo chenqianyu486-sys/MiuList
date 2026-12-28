@@ -40,12 +40,22 @@
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .glass {
+  .glass,
+  .sidebar,
+  .mobile-nav {
     background-image: linear-gradient(rgba(243, 246, 249, 0.97), rgba(243, 246, 249, 0.97));
   }
-  .glass-soft {
+  .glass-soft,
+  .task-card,
+  .course-card,
+  .sync-pill {
     background-image: linear-gradient(rgba(244, 247, 250, 0.94), rgba(244, 247, 250, 0.94));
   }
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(30, 35, 32, 0.16) transparent;
 }
 
 /* ── 按钮 ───────────────────────────────────────────────────── */

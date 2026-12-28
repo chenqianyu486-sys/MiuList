@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { loadInitialData, persistAppearance, persistSetupSkipped } from './storage';
+import { loadInitialData, persistAppearance, persistPasscode, persistSetupSkipped } from './storage';
 import type {
   ConflictState,
   DetailState,
@@ -11,6 +11,7 @@ import type {
   SnapshotFileState,
   SyncTab,
   Task,
+  ToastAction,
   ToastKind,
   ToastState,
   ViewName,
@@ -76,14 +77,15 @@ export type AppStore = {
   closeDetail: () => void;
   setSnapshotFile: (patch: Partial<SnapshotFileState>) => void;
   setPair: (pair: PairState) => void;
+  setPasscode: (passcode: string) => void;
   setConflict: (conflict: ConflictState | null) => void;
   skipSetup: () => void;
-  pushToast: (message: string, kind?: ToastKind) => void;
+  pushToast: (message: string, kind?: ToastKind, action?: ToastAction) => void;
   dismissToast: (id?: number) => void;
 };
 
 export const useAppStore = create<AppStore>((set, get) => ({
-  booted: false,
+  booted: true,
   base: initial.base,
   secret: initial.secret,
   deviceId: initial.deviceId,
@@ -143,22 +145,26 @@ export const useAppStore = create<AppStore>((set, get) => ({
   setSnapshotFile: (patch) =>
     set((state) => ({ snapshotFile: { ...state.snapshotFile, ...patch } })),
   setPair: (pair) => set({ pair }),
+  setPasscode: (passcode) => {
+    persistPasscode(passcode);
+    set({ passcode });
+  },
   setConflict: (conflict) => set({ conflict }),
   skipSetup: () => {
     persistSetupSkipped(true);
     set({ setupSkipped: true });
   },
 
-  pushToast: (message, kind = 'info') => {
+  pushToast: (message, kind = 'info', action) => {
     const id = Date.now() + Math.random();
-    set({ toast: { id, message, kind } });
+    set({ toast: { id, message, kind, action } });
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(
       () => {
         const current = get().toast;
         if (current?.id === id) set({ toast: null });
       },
-      kind === 'error' ? 4800 : 2800,
+      action ? 4500 : kind === 'error' ? 4800 : 2800,
     );
   },
   dismissToast: (id) => {

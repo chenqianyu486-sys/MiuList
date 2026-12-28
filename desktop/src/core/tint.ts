@@ -241,10 +241,18 @@ function warmLift(hueDeg: number): number {
  * @return 叠上去之后卡面落在 [CARD_TARGET_L] / [CARD_TARGET_C] 那一档的颜色。
  *   近灰（无色相可解）原样返回。
  */
+const cardTintCache = new Map<string, string>();
+const accentBarCache = new Map<string, string>();
+const TINT_CACHE_MAX = 256;
+
 export function cardTint(courseColor: string, alpha: number): string {
+  const a = Math.min(1, Math.max(0.02, alpha));
+  const cacheKey = `${courseColor}|${Math.round(a * 1000)}`;
+  const cached = cardTintCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
   const rgb = parseHex(courseColor);
   if (!rgb) return courseColor;
-  const a = Math.min(1, Math.max(0.02, alpha));
   const hueDeg = hueDegreesOf(rgb);
   if (hueDeg === null) return courseColor;
 
@@ -258,7 +266,10 @@ export function cardTint(courseColor: string, alpha: number): string {
 
   const needL = Math.min(1, Math.max(0, (targetL - (1 - a) * back.l) / a));
   const needC = Math.max(0, (targetC - (1 - a) * backChroma) / a);
-  return toHex(oklchToColor(needL, needC, (hueDeg * Math.PI) / 180));
+  const result = toHex(oklchToColor(needL, needC, (hueDeg * Math.PI) / 180));
+  if (cardTintCache.size >= TINT_CACHE_MAX) cardTintCache.clear();
+  cardTintCache.set(cacheKey, result);
+  return result;
 }
 
 /**
@@ -282,18 +293,23 @@ export function courseFace(courseColor: string, alpha: number): string {
  * 同一条竖条在两个屏幕上一个消失、一个抢眼 —— 那不是设计选择。
  */
 export function accentBarColor(courseColor: string): string {
+  const cached = accentBarCache.get(courseColor);
+  if (cached !== undefined) return cached;
   const rgb = parseHex(courseColor);
   if (!rgb) return courseColor;
   const hueDeg = hueDegreesOf(rgb);
   if (hueDeg === null) return courseColor;
   const lift = warmLift(hueDeg);
-  return toHex(
+  const result = toHex(
     oklchToColor(
       ACCENT_BAR_L + lift * (ACCENT_BAR_L_WARM - ACCENT_BAR_L),
       ACCENT_BAR_C,
       (hueDeg * Math.PI) / 180,
     ),
   );
+  if (accentBarCache.size >= TINT_CACHE_MAX) accentBarCache.clear();
+  accentBarCache.set(courseColor, result);
+  return result;
 }
 
 /** 把颜色朝墨炭压暗（保留色相），得到一版「能当前景用」的颜色。 */

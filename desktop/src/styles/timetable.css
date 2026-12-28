@@ -333,8 +333,37 @@
   }
 }
 
+.week-ruler-num {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+}
+
+.week-ruler-time {
+  font-size: 8px;
+  line-height: 9px;
+  opacity: 0.65;
+  font-variant-numeric: tabular-nums;
+}
+
+.week-now-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  background: rgba(85, 117, 30, 0.72);
+  pointer-events: none;
+  z-index: 4;
+  border-radius: 2px;
+}
+
 @media (max-width: 720px) {
   .week-grid {
     min-width: 620px;
+  }
+  .week-ruler-time {
+    display: none;
   }
 }

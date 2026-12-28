@@ -73,18 +73,17 @@ export function normalizeSnapshot(raw: unknown): Snapshot {
   };
 }
 
-export function loadJson<T>(key: string, fallback: T): T {
+export function safeGetItem(key: string): string | null {
   try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
+    return localStorage.getItem(key);
   } catch {
-    return fallback;
+    return null;
   }
 }
 
-export function saveJson(key: string, value: unknown): boolean {
+export function safeSetItem(key: string, value: string): boolean {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    localStorage.setItem(key, value);
     return true;
   } catch (error) {
     console.warn('MiuList: 本地存储写入失败', error);
@@ -97,13 +96,39 @@ export function saveJson(key: string, value: unknown): boolean {
   }
 }
 
+export function safeRemoveItem(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function loadJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = safeGetItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveJson(key: string, value: unknown): boolean {
+  try {
+    return safeSetItem(key, JSON.stringify(value));
+  } catch (error) {
+    console.warn('MiuList: 本地存储序列化失败', error);
+    return false;
+  }
+}
+
 export function loadPasscode(): string {
-  return localStorage.getItem(LS.passcode) || '';
+  return safeGetItem(LS.passcode) || '';
 }
 
 export function persistPasscode(passcode: string): void {
-  if (passcode) localStorage.setItem(LS.passcode, passcode);
-  else localStorage.removeItem(LS.passcode);
+  if (passcode) safeSetItem(LS.passcode, passcode);
+  else safeRemoveItem(LS.passcode);
 }
 
 export function persistSnapshot(snapshot: Snapshot): void {
@@ -123,20 +148,20 @@ export function persistMeta(meta: Meta): void {
 }
 
 export function persistBase(base: string): void {
-  if (base) localStorage.setItem(LS.base, base);
-  else localStorage.removeItem(LS.base);
+  if (base) safeSetItem(LS.base, base);
+  else safeRemoveItem(LS.base);
 }
 
 export function persistSession(secret: string | null, deviceId: string | null): void {
-  if (secret) localStorage.setItem(LS.secret, secret);
-  else localStorage.removeItem(LS.secret);
-  if (deviceId) localStorage.setItem(LS.deviceId, deviceId);
-  else localStorage.removeItem(LS.deviceId);
+  if (secret) safeSetItem(LS.secret, secret);
+  else safeRemoveItem(LS.secret);
+  if (deviceId) safeSetItem(LS.deviceId, deviceId);
+  else safeRemoveItem(LS.deviceId);
 }
 
 export function persistAppearance(wallpaper: WallpaperId, pinned: boolean): void {
-  localStorage.setItem(LS.wallpaper, wallpaper);
-  localStorage.setItem(LS.sidePinned, pinned ? '1' : '0');
+  safeSetItem(LS.wallpaper, wallpaper);
+  safeSetItem(LS.sidePinned, pinned ? '1' : '0');
 }
 
 /**
@@ -146,8 +171,8 @@ export function persistAppearance(wallpaper: WallpaperId, pinned: boolean): void
  * 空快照不足以判断「用户想不想看欢迎页」，所以这个意图要单独记住。
  */
 export function persistSetupSkipped(skipped: boolean): void {
-  if (skipped) localStorage.setItem(LS.setupSkipped, '1');
-  else localStorage.removeItem(LS.setupSkipped);
+  if (skipped) safeSetItem(LS.setupSkipped, '1');
+  else safeRemoveItem(LS.setupSkipped);
 }
 
 export type InitialData = {
@@ -189,20 +214,20 @@ export function loadInitialData(): InitialData {
     lastSyncAt: Number(metaRaw.lastSyncAt) || null,
     lastDirection: metaRaw.lastDirection || null,
   };
-  const wallpaperRaw = localStorage.getItem(LS.wallpaper) as WallpaperId | null;
+  const wallpaperRaw = safeGetItem(LS.wallpaper) as WallpaperId | null;
   const wallpaper = wallpaperRaw && WALLPAPERS.includes(wallpaperRaw) ? wallpaperRaw : 'cloud';
   return {
-    base: (localStorage.getItem(LS.base) || '').trim(),
-    secret: localStorage.getItem(LS.secret) || null,
-    deviceId: localStorage.getItem(LS.deviceId) || null,
+    base: (safeGetItem(LS.base) || '').trim(),
+    secret: safeGetItem(LS.secret) || null,
+    deviceId: safeGetItem(LS.deviceId) || null,
     passcode: loadPasscode(),
     snapshot,
     pending,
     remoteBase,
     meta,
     wallpaper,
-    sidePinned: localStorage.getItem(LS.sidePinned) === '1',
-    setupSkipped: localStorage.getItem(LS.setupSkipped) === '1',
+    sidePinned: safeGetItem(LS.sidePinned) === '1',
+    setupSkipped: safeGetItem(LS.setupSkipped) === '1',
   };
 }
 

@@ -1,5 +1,6 @@
 import { Check, Sparkles, Star } from 'lucide-react';
 import { dueLabel, isDueToday, isOverdue } from '../core/format';
+import { toggleStar, toggleTask } from '../core/sync';
 import { taskTypeOf } from '../core/taskTypes';
 import { COURSE_TINT_ALPHA, accentBarColor, courseFace } from '../core/tint';
 import type { Task, TaskTypeOption } from '../core/types';
@@ -23,6 +24,7 @@ export function TaskCard({
   const overdue = isOverdue(task, today);
   const todayDue = isDueToday(task, today);
   const color = task.courseColorHex || '#C9D0D8';
+  const note = (task.description || '').trim();
 
   return (
     <div
@@ -39,31 +41,23 @@ export function TaskCard({
           '--course-face': courseFace(color, COURSE_TINT_ALPHA),
         } as never
       }
-      role="button"
-      tabIndex={0}
-      onClick={() => onOpen(task)}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          onOpen(task);
-        }
-      }}
-      aria-label={`${task.title || '无标题待办'}${task.isCompleted ? '，已完成' : ''}`}
     >
       <button
         type="button"
         className={cx('task-check', task.isCompleted && 'is-checked')}
         aria-label={task.isCompleted ? '标记为未完成' : '标记为已完成'}
         aria-pressed={task.isCompleted}
-        onClick={(event) => {
-          event.stopPropagation();
-          void import('../core/sync').then((mod) => mod.toggleTask(task));
-        }}
+        onClick={() => toggleTask(task)}
       >
         {task.isCompleted ? <Check size={14} strokeWidth={3} /> : null}
       </button>
 
-      <div className="task-body">
+      <button
+        type="button"
+        className="task-body task-body-btn"
+        onClick={() => onOpen(task)}
+        aria-label={`${task.title || '无标题待办'}${task.isCompleted ? '，已完成' : ''}，点击编辑`}
+      >
         <div className="task-title-row">
           <span className="task-dot" aria-hidden="true" />
           <span className="task-title">{task.title || '(无标题待办)'}</span>
@@ -73,6 +67,7 @@ export function TaskCard({
             </span>
           ) : null}
         </div>
+        {note ? <span className="task-note-preview">{note}</span> : null}
         <div className="task-meta">
           {due ? <span className={cx('task-due', overdue && 'is-overdue')}>{due}</span> : null}
           {task.courseName ? <span className="task-course">{task.courseName}</span> : null}
@@ -88,7 +83,7 @@ export function TaskCard({
             ) : null}
           </div>
         )}
-      </div>
+      </button>
 
       <button
         type="button"
@@ -96,10 +91,7 @@ export function TaskCard({
         aria-label={task.priority === 'STAR' ? '取消星标' : '加星标'}
         aria-pressed={task.priority === 'STAR'}
         title={task.priority === 'STAR' ? '取消星标' : '加星标'}
-        onClick={(event) => {
-          event.stopPropagation();
-          void import('../core/sync').then((mod) => mod.toggleStar(task));
-        }}
+        onClick={() => toggleStar(task)}
       >
         <Star
           size={18}

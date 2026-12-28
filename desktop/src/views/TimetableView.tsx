@@ -1,20 +1,40 @@
 import { useEffect, useRef } from 'react';
-import { CalendarDays, ExternalLink, Info } from 'lucide-react';
+import { CalendarDays, ExternalLink, Info, RotateCcw } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { CourseCard } from '../components/CourseCard';
 import { ExamCard } from '../components/ExamCard';
 import { Button, EmptyState, cx } from '../components/ui';
-import { examDay, localToday } from '../core/format';
+import { useClockTick } from '../core/clock';
+import { examDay, resolveToday } from '../core/format';
 import { useAppStore } from '../core/store';
+import { syncConfigPull } from '../core/sync';
 import { renderWeekGrid } from '../core/timetable';
 import type { Course, Exam, TimetableExam } from '../core/types';
 
 type WeekTab = 'week' | 'courses' | 'exams';
 
 export function TimetableView() {
-  const state = useAppStore();
+  const nowMs = useClockTick();
+  const state = useAppStore(
+    useShallow((s) => ({
+      snapshot: s.snapshot,
+      selectedWeek: s.selectedWeek,
+      weekTab: s.weekTab,
+      phoneReachable: s.phoneReachable,
+      secret: s.secret,
+      deviceId: s.deviceId,
+      syncing: s.syncing,
+      setSelectedWeek: s.setSelectedWeek,
+      setWeekTab: s.setWeekTab,
+      openSync: s.openSync,
+      openDetail: s.openDetail,
+    })),
+  );
+  const canPullConfig = Boolean(state.secret && state.deviceId && state.phoneReachable);
   const snapshot = state.snapshot;
   const timetable = snapshot.timetable || null;
-  const today = snapshot.today || localToday();
+  const offset = snapshot.utcOffsetMinutes ?? 480;
+  const today = resolveToday(snapshot, nowMs);
   const week = state.selectedWeek || timetable?.currentWeek || 1;
   const tab = state.weekTab;
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -26,6 +46,8 @@ export function TimetableView() {
   useEffect(() => {
     const host = hostRef.current;
     if (!host || tab !== 'week' || !timetable) return;
+    const prevPicker = host.querySelector<HTMLElement>('.week-picker');
+    const wasPickerOpen = Boolean(prevPicker && !prevPicker.hidden);
     renderWeekGrid(host, {
       timetable,
       courses: snapshot.courses || [],
@@ -36,9 +58,20 @@ export function TimetableView() {
       onOpenCourse: (course: unknown) => openDetail({ kind: 'course', course: course as Course }),
       onOpenExam: (exam: unknown) => {
         const item = exam as TimetableExam;
-        const known = (snapshot.exams || []).find(
+        const candidates = (snapshot.exams || []).filter(
           (candidate: Exam) => candidate.courseName === item.courseName,
         );
+        const known =
+          candidates.find(
+            (c: Exam) =>
+              (item.kind ? c.kind === item.kind : true) &&
+              (item.startMinute !== undefined && c.startMinute !== undefined
+                ? c.startMinute === item.startMinute
+                : true) &&
+              (item.classroom ? c.classroom === item.classroom : true),
+          ) ||
+          candidates.find((c: Exam) => item.kind && c.kind === item.kind) ||
+          candidates[0];
         openDetail({
           kind: 'exam',
           exam: known || {
@@ -51,6 +84,10 @@ export function TimetableView() {
         });
       },
     });
+    if (wasPickerOpen) {
+      const nextPicker = host.querySelector<HTMLElement>('.week-picker');
+      if (nextPicker) nextPicker.hidden = false;
+    }
   }, [
     timetable,
     snapshot.courses,
@@ -74,13 +111,25 @@ export function TimetableView() {
       const picker = host.querySelector<HTMLElement>('.week-picker');
       if (picker && !picker.hidden && !picker.contains(target)) picker.hidden = true;
     };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      const picker = hostRef.current?.querySelector<HTMLElement>('.week-picker');
+      if (picker && !picker.hidden) {
+        event.stopPropagation();
+        picker.hidden = true;
+      }
+    };
     document.addEventListener('click', onDocClick);
-    return () => document.removeEventListener('click', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('click', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, [tab]);
 
   const courses = snapshot.courses || [];
   const exams = [...(snapshot.exams || [])].sort((a, b) =>
-    examDay(a) < examDay(b) ? -1 : 1,
+    examDay(a, offset) < examDay(b, offset) ? -1 : 1,
   );
   return (
     <div className="timetable-view">
@@ -107,6 +156,15 @@ export function TimetableView() {
           ))}
         </div>
         <div className="week-legend">
+          {tab === 'week' && timetable && timetable.currentWeek && week !== timetable.currentWeek ? (
+            <button
+              type="button"
+              className="week-today-btn"
+              onClick={() => setSelectedWeek(timetable.currentWeek)}
+            >
+              <RotateCcw size={12} /> 回到本周
+            </button>
+          ) : null}
           <span>
             <i className="legend-swatch is-deep" />有未完成待办
           </span>
@@ -126,11 +184,25 @@ export function TimetableView() {
             <EmptyState
               icon={CalendarDays}
               title="这台电脑还没有周课表"
-              text="课表不会自动同步。到「同步 → 连接」里搬一份，或导入备份。"
+              text={
+                canPullConfig
+                  ? '课表不会自动同步，点一下即可从手机搬入课表与考试。'
+                  : '课表不会自动同步。到「同步 → 连接」里搬一份，或导入备份。'
+              }
               action={
-                <Button variant="primary" icon={ExternalLink} onClick={() => openSync('connection')}>
-                  去搬课表
-                </Button>
+                canPullConfig ? (
+                  <Button
+                    variant="primary"
+                    loading={state.syncing}
+                    onClick={() => void syncConfigPull()}
+                  >
+                    从手机搬入课表
+                  </Button>
+                ) : (
+                  <Button variant="primary" icon={ExternalLink} onClick={() => openSync('connection')}>
+                    去搬课表
+                  </Button>
+                )
               }
             />
           )}

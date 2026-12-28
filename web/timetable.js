@@ -454,8 +454,24 @@ export function renderWeekGrid(host, opts) {
 
   // 左侧节次刻度列：数字只在这里出现一次，永远可见，不与课程块争位置。
   const ruler = el('div', 'week-ruler');
+  const periodByNum = new Map();
+  if (Array.isArray(timetable.periods)) {
+    timetable.periods.forEach((item) => {
+      if (item && Number.isFinite(Number(item.period))) {
+        periodByNum.set(Number(item.period), item);
+      }
+    });
+  }
   for (let p = 1; p <= periodsPerDay; p++) {
-    const n = el('div', 'week-ruler-num', String(p));
+    const n = el('div', 'week-ruler-num');
+    n.appendChild(el('span', 'week-ruler-idx', String(p)));
+    const info = periodByNum.get(p);
+    if (info && Number.isFinite(Number(info.startMinute))) {
+      const m = Number(info.startMinute);
+      const hh = String(Math.floor(m / 60)).padStart(2, '0');
+      const mm = String(m % 60).padStart(2, '0');
+      n.appendChild(el('span', 'week-ruler-time', `${hh}:${mm}`));
+    }
     ruler.appendChild(n);
   }
   body.appendChild(ruler);
@@ -470,6 +486,37 @@ export function renderWeekGrid(host, opts) {
       const line = el('div', 'week-row-line');
       line.style.top = `calc(${p} * var(--week-row) - var(--hair))`;
       col.appendChild(line);
+    }
+
+    // 当日列当前时刻指示线（不在作息时段内不画）
+    if (isToday && Array.isArray(timetable.periods) && timetable.periods.length > 0) {
+      const sorted = timetable.periods
+        .filter((it) => it && Number.isFinite(Number(it.startMinute)) && Number.isFinite(Number(it.endMinute)))
+        .slice()
+        .sort((a, b) => Number(a.period) - Number(b.period));
+      const now = new Date();
+      const nowMin = now.getHours() * 60 + now.getMinutes();
+      if (sorted.length > 0 && nowMin >= Number(sorted[0].startMinute) && nowMin <= Number(sorted[sorted.length - 1].endMinute)) {
+        let pos = null;
+        for (let i = 0; i < sorted.length; i++) {
+          const cur = sorted[i];
+          const s = Number(cur.startMinute);
+          const e = Number(cur.endMinute);
+          if (nowMin >= s && nowMin <= e) {
+            pos = (Number(cur.period) - 1) + (nowMin - s) / Math.max(1, e - s);
+            break;
+          }
+          if (i < sorted.length - 1 && nowMin > e && nowMin < Number(sorted[i + 1].startMinute)) {
+            pos = Number(cur.period);
+            break;
+          }
+        }
+        if (pos !== null) {
+          const nowLine = el('div', 'week-now-line');
+          nowLine.style.top = `calc(var(--week-row) * ${pos.toFixed(4)})`;
+          col.appendChild(nowLine);
+        }
+      }
     }
 
     // 放假水印

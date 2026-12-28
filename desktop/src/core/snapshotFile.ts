@@ -50,6 +50,7 @@ let handle: any = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let ready = false;
 let writing = false;
+let writeQueued = false;
 
 function supported(): boolean {
   return (
@@ -282,7 +283,7 @@ export async function restoreSnapshotFileOnBoot(): Promise<void> {
   } catch (error) {
     console.warn('MiuList: 快照文件恢复失败', error);
     useAppStore.getState().setSnapshotFile({
-      error: '备份文件读不出来，可以在「同步 → 本机文件」里重新选择。',
+      error: '备份文件读不出来，可以在「同步 → 备份」里重新选择。',
     });
   }
 }
@@ -370,7 +371,10 @@ export async function writeSnapshotNow(manual: boolean): Promise<boolean> {
     if (manual) useAppStore.getState().pushToast('先选择一个备份文件。', 'error');
     return false;
   }
-  if (writing) return false;
+  if (writing) {
+    writeQueued = true;
+    return false;
+  }
   const granted = await ensurePermission(handle, manual);
   if (!granted) {
     useAppStore.getState().setSnapshotFile({ permission: 'prompt' });
@@ -400,6 +404,10 @@ export async function writeSnapshotNow(manual: boolean): Promise<boolean> {
     return false;
   } finally {
     writing = false;
+    if (writeQueued) {
+      writeQueued = false;
+      scheduleSnapshotFileSave();
+    }
   }
 }
 
@@ -423,7 +431,7 @@ export async function requestSnapshotPermission(): Promise<void> {
   }
   try {
     const raw = await readPayload(handle);
-    applySnapshotPayload(raw, 'boot');
+    const result = applySnapshotPayload(raw, 'boot');
     useAppStore.getState().setSnapshotFile({
       active: true,
       name: handle.name || 'miulist-snapshot.json',
@@ -431,6 +439,9 @@ export async function requestSnapshotPermission(): Promise<void> {
       lastSavedAt: unpack(raw)?.savedAt ?? null,
       error: null,
     });
+    if (!result.applied && result.reason === 'local-newer') {
+      scheduleSnapshotFileSave();
+    }
     useAppStore.getState().pushToast('备份文件已重新连接', 'success');
   } catch (error) {
     console.warn('MiuList: 重新读取快照失败', error);

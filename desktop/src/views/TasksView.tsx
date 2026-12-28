@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Circle,
@@ -8,14 +8,17 @@ import {
   Search,
   Star,
   TriangleAlert,
+  X,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { TaskCard } from '../components/TaskCard';
 import { Button, EmptyState, SectionHead, cx } from '../components/ui';
+import { useClockTick } from '../core/clock';
 import {
   formatSyncTime,
   inTodayList,
   isOverdue,
-  localToday,
+  resolveToday,
   sortDoneTasks,
   sortOpenTasks,
 } from '../core/format';
@@ -26,16 +29,34 @@ import type { Task } from '../core/types';
 type Filter = 'open' | 'done' | 'all';
 
 export function TasksView() {
-  const state = useAppStore();
+  const nowMs = useClockTick();
+  const state = useAppStore(
+    useShallow((s) => ({
+      snapshot: s.snapshot,
+      snapshotFile: s.snapshotFile,
+      phoneReachable: s.phoneReachable,
+      openTaskEditor: s.openTaskEditor,
+      openSync: s.openSync,
+    })),
+  );
   const snapshot = state.snapshot;
-  const today = snapshot.today || localToday();
+  const today = resolveToday(snapshot, nowMs);
   const types = snapshot.taskTypes || [];
-  const options = taskTypeOptions(types);
+  const options = useMemo(() => taskTypeOptions(types), [types]);
   const [filter, setFilter] = useState<Filter>('open');
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
+  const [onlyStarred, setOnlyStarred] = useState(false);
+  const [onlyOverdue, setOnlyOverdue] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const openTaskEditor = state.openTaskEditor;
   const openSync = state.openSync;
+
+  useEffect(() => {
+    const onFocusSearch = () => searchInputRef.current?.focus();
+    window.addEventListener('miulist:focus-search', onFocusSearch);
+    return () => window.removeEventListener('miulist:focus-search', onFocusSearch);
+  }, []);
 
   const all = snapshot.tasks || [];
   const open = sortOpenTasks(all.filter((task) => !task.isCompleted), today);
@@ -60,16 +81,26 @@ export function TasksView() {
   const matches = (task: Task) => {
     const type = taskTypeOf(task, types);
     if (typeFilter && type.label !== typeFilter) return false;
+    if (onlyStarred && task.priority !== 'STAR') return false;
+    if (onlyOverdue && !isOverdue(task, today)) return false;
     const q = query.trim().toLowerCase();
     if (!q) return true;
-    return [task.title, task.courseName, task.taskTypeLabel, type.label]
+    return [task.title, task.description, task.courseName, task.taskTypeLabel, type.label]
       .filter(Boolean)
       .some((text) => String(text).toLowerCase().includes(q));
   };
 
+  const hasFilters = Boolean(query || typeFilter || onlyStarred || onlyOverdue);
+
   const openFiltered = open.filter(matches);
   const doneFiltered = done.filter(matches);
-  const hasAny = openFiltered.length + doneFiltered.length > 0;
+  const visibleCount =
+    filter === 'open'
+      ? openFiltered.length
+      : filter === 'done'
+        ? doneFiltered.length
+        : openFiltered.length + doneFiltered.length;
+  const hasAny = visibleCount > 0;
   const emptyTitle =
     query || typeFilter
       ? '没有匹配的待办'
@@ -112,11 +143,25 @@ export function TasksView() {
         <label className="search-field">
           <Search size={16} />
           <input
+            ref={searchInputRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索标题、课程或类别"
+            placeholder="搜索标题、备注、课程或类别（/）"
             aria-label="搜索待办"
           />
+          {query ? (
+            <button
+              type="button"
+              className="search-clear"
+              aria-label="清空搜索"
+              onClick={() => {
+                setQuery('');
+                searchInputRef.current?.focus();
+              }}
+            >
+              <X size={14} />
+            </button>
+          ) : null}
         </label>
         <Button variant="primary" icon={Plus} onClick={() => openTaskEditor()}>
           新建待办
@@ -207,12 +252,14 @@ export function TasksView() {
               title={emptyTitle}
               text={emptyText}
               action={
-                query || typeFilter ? (
+                hasFilters ? (
                   <Button
                     variant="soft"
                     onClick={() => {
                       setQuery('');
                       setTypeFilter('');
+                      setOnlyStarred(false);
+                      setOnlyOverdue(false);
                     }}
                   >
                     清掉筛选
@@ -241,24 +288,48 @@ export function TasksView() {
               <p>完成一条，就离清空近一点。</p>
             </div>
             <div className="summary-stats">
-              <div>
+              <button
+                type="button"
+                className={cx('summary-stat-btn', onlyStarred && 'is-active')}
+                onClick={() => {
+                  setFilter('open');
+                  setOnlyOverdue(false);
+                  setOnlyStarred((v) => !v);
+                }}
+              >
                 <strong>{starred.length}</strong>
                 <span>
                   <Star size={12} /> 星标
                 </span>
-              </div>
-              <div>
+              </button>
+              <button
+                type="button"
+                className={cx('summary-stat-btn', onlyOverdue && 'is-active')}
+                onClick={() => {
+                  setFilter('open');
+                  setOnlyStarred(false);
+                  setOnlyOverdue((v) => !v);
+                }}
+              >
                 <strong>{overdue.length}</strong>
                 <span>
                   <TriangleAlert size={12} /> 逾期
                 </span>
-              </div>
-              <div>
+              </button>
+              <button
+                type="button"
+                className={cx('summary-stat-btn', filter === 'done' && 'is-active')}
+                onClick={() => {
+                  setOnlyStarred(false);
+                  setOnlyOverdue(false);
+                  setFilter((prev) => (prev === 'done' ? 'open' : 'done'));
+                }}
+              >
                 <strong>{done.length}</strong>
                 <span>
                   <CheckCircle2 size={12} /> 完成
                 </span>
-              </div>
+              </button>
             </div>
           </div>
 

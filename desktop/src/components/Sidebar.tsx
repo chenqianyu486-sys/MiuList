@@ -8,6 +8,7 @@ import {
   Settings2,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import appIcon from '../assets/app-icon.png';
 import { formatSyncTime } from '../core/format';
 import { useAppStore } from '../core/store';
@@ -22,12 +23,33 @@ const NAV: { id: ViewName; label: string; icon: LucideIcon }[] = [
 ];
 
 export function Sidebar() {
-  const state = useAppStore();
+  const state = useAppStore(
+    useShallow((s) => ({
+      view: s.view,
+      sidebarPinned: s.sidebarPinned,
+      meta: s.meta,
+      snapshot: s.snapshot,
+      snapshotFile: s.snapshotFile,
+      phoneName: s.phoneName,
+      conflict: s.conflict,
+      syncError: s.syncError,
+      phoneReachable: s.phoneReachable,
+      secret: s.secret,
+      deviceId: s.deviceId,
+      syncing: s.syncing,
+      base: s.base,
+      pending: s.pending,
+      setView: s.setView,
+      setSidebarPinned: s.setSidebarPinned,
+      openSync: s.openSync,
+    })),
+  );
   const status = deriveSyncStatus(state);
-  const setView = useAppStore((s) => s.setView);
+  const setView = state.setView;
   const pinned = state.sidebarPinned;
-  const setPinned = useAppStore((s) => s.setSidebarPinned);
-  const openSync = useAppStore((s) => s.openSync);
+  const setPinned = state.setSidebarPinned;
+  const openSync = state.openSync;
+  const needsPermission = state.snapshotFile.permission === 'prompt';
   const lastSync = state.meta.lastSyncAt
     ? formatSyncTime(state.meta.lastSyncAt, state.snapshot)
     : '';
@@ -87,13 +109,13 @@ export function Sidebar() {
           {state.snapshotFile.active ? (
             <button
               type="button"
-              className="side-icon-btn has-file"
-              title="备份文件"
-              aria-label="备份文件"
+              className={cx('side-icon-btn has-file', needsPermission && 'needs-permission')}
+              title={needsPermission ? '备份文件需要重新授权' : '备份文件'}
+              aria-label={needsPermission ? '备份文件需要重新授权' : '备份文件'}
               onClick={() => openSync('snapshot')}
             >
               <FileJson2 size={18} />
-              <span className="file-dot" />
+              <span className={cx('file-dot', needsPermission && 'is-warn')} />
             </button>
           ) : null}
           <button

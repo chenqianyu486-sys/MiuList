@@ -1,5 +1,6 @@
 import { FileJson2, Palette } from 'lucide-react';
-import { formatMonthDay, localToday, weekdayLabel } from '../core/format';
+import { useClockTick } from '../core/clock';
+import { formatMonthDay, resolveToday, weekdayLabel, weekdayOf } from '../core/format';
 import { useAppStore } from '../core/store';
 import { SyncPill } from './SyncPill';
 import { IconButton } from './ui';
@@ -11,11 +12,14 @@ const PAGE_META = {
 } as const;
 
 export function Topbar() {
+  const nowMs = useClockTick();
   const view = useAppStore((s) => s.view);
-  const today = useAppStore((s) => s.snapshot.today || localToday());
-  const weekday = useAppStore((s) => s.snapshot.weekday || 0);
+  const snapshot = useAppStore((s) => s.snapshot);
+  const today = resolveToday(snapshot, nowMs);
+  const weekday = (snapshot.today === today && snapshot.weekday) ? snapshot.weekday : weekdayOf(today);
   const openSync = useAppStore((s) => s.openSync);
   const snapshotActive = useAppStore((s) => s.snapshotFile.active);
+  const needsPermission = useAppStore((s) => s.snapshotFile.permission === 'prompt');
   const meta = PAGE_META[view];
 
   return (
@@ -35,9 +39,9 @@ export function Topbar() {
         {snapshotActive ? (
           <IconButton
             icon={FileJson2}
-            label="备份文件"
+            label={needsPermission ? '备份文件需要重新授权' : '备份文件'}
             onClick={() => openSync('snapshot')}
-            className="has-file"
+            className={needsPermission ? 'has-file needs-permission' : 'has-file'}
           />
         ) : null}
         <IconButton icon={Palette} label="外观" onClick={() => openSync('appearance')} />

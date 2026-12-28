@@ -14,7 +14,8 @@ import {
 } from 'lucide-react';
 import appIcon from '../assets/app-icon.png';
 import { PairingCard } from '../components/PairingCard';
-import { Button, Spinner, cx } from '../components/ui';
+import { Button, cx } from '../components/ui';
+import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../core/store';
 import {
   afterImport,
@@ -24,7 +25,16 @@ import {
 import { importSnapshotJsonFile } from '../core/snapshotFile';
 
 export function Welcome() {
-  const state = useAppStore();
+  const state = useAppStore(
+    useShallow((s) => ({
+      base: s.base,
+      secret: s.secret,
+      phoneReachable: s.phoneReachable,
+      phoneName: s.phoneName,
+      skipSetup: s.skipSetup,
+      pushToast: s.pushToast,
+    })),
+  );
   const [address, setAddress] = useState(state.base || '');
   const [busy, setBusy] = useState(false);
   const [changing, setChanging] = useState(false);
@@ -63,9 +73,8 @@ export function Welcome() {
       setChanging(false);
       return;
     }
-    setAddress(state.base || '');
     addressRef.current?.focus();
-    state.pushToast('剪贴板里没有地址，请手动粘贴。', 'error');
+    state.pushToast('剪贴板里没有可用地址，请手动粘贴或检查手机地址。', 'error');
   };
 
   const importFile = async (file: File) => {
@@ -119,7 +128,7 @@ export function Welcome() {
                     ref={addressRef}
                     value={address}
                     onChange={(event) => setAddress(event.target.value)}
-                    placeholder="http://192.168.1.20:8765"
+                    placeholder="http://192.168.1.20:38780"
                     autoFocus
                   />
                 </label>

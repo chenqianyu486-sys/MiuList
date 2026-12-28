@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { CalendarClock, ListPlus, Star } from 'lucide-react';
-import { toDueInput } from '../core/format';
+import { parseDay, resolveToday, toDueInput } from '../core/format';
 import { useAppStore } from '../core/store';
 import { addTask, updateTask } from '../core/sync';
 import { taskTypeOf, taskTypeOptions } from '../core/taskTypes';
@@ -8,15 +8,26 @@ import type { TaskDraft } from '../core/types';
 import { Sheet } from './Sheet';
 import { Button, cx } from './ui';
 
+function addDaysToDay(day: string, days: number): string {
+  const ms = parseDay(day);
+  if (ms === null) return day;
+  const d = new Date(ms + days * 86400000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`;
+}
+
 export function TaskEditor() {
   const open = useAppStore((s) => s.editorOpen);
   const task = useAppStore((s) => s.editingTask);
-  const snapshot = useAppStore((s) => s.snapshot);
+  const taskTypes = useAppStore((s) => s.snapshot.taskTypes);
+  const courses = useAppStore((s) => s.snapshot.courses);
+  const today = useAppStore((s) => resolveToday(s.snapshot));
   const close = useAppStore((s) => s.closeTaskEditor);
-  const options = taskTypeOptions(snapshot.taskTypes);
+  const options = taskTypeOptions(taskTypes);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [typeName, setTypeName] = useState('');
+  const [courseKey, setCourseKey] = useState('');
   const [due, setDue] = useState('');
   const [starred, setStarred] = useState(false);
 
@@ -25,13 +36,15 @@ export function TaskEditor() {
     if (task) {
       setTitle(task.title || '');
       setDescription(task.description || '');
-      setTypeName(taskTypeOf(task, snapshot.taskTypes).name || '');
+      setTypeName(taskTypeOf(task, taskTypes).name || '');
+      setCourseKey(task.courseKey || '');
       setDue(toDueInput(task));
       setStarred(task.priority === 'STAR');
     } else {
       setTitle('');
       setDescription('');
       setTypeName('');
+      setCourseKey('');
       setDue('');
       setStarred(false);
     }
@@ -39,17 +52,42 @@ export function TaskEditor() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, task?.syncUid]);
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
+  const submitDraft = () => {
+    if (!title.trim()) return;
     const draft: TaskDraft = {
       title,
       description,
       taskTypeName: typeName,
+      courseKey,
       dueLocal: due,
       starred,
     };
     const result = task ? updateTask(task.syncUid, draft) : addTask(draft);
     if (result) close();
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    submitDraft();
+  };
+
+  const setQuickDue = (kind: 'today' | 'tomorrow' | 'sunday' | 'clear') => {
+    if (kind === 'clear') {
+      setDue('');
+      return;
+    }
+    if (kind === 'today') {
+      setDue(`${today}T23:59`);
+      return;
+    }
+    if (kind === 'tomorrow') {
+      setDue(`${addDaysToDay(today, 1)}T23:59`);
+      return;
+    }
+    const ms = parseDay(today);
+    const dow = ms === null ? 0 : new Date(ms).getUTCDay(); // 0=周日
+    const daysToSunday = dow === 0 ? 0 : 7 - dow;
+    setDue(`${addDaysToDay(today, daysToSunday)}T23:59`);
   };
 
   return (
@@ -100,12 +138,50 @@ export function TaskEditor() {
           </label>
         </div>
 
+        <div className="quick-due-row" role="group" aria-label="快捷截止时间">
+          <button type="button" className="quick-due-pill" onClick={() => setQuickDue('today')}>
+            今天
+          </button>
+          <button type="button" className="quick-due-pill" onClick={() => setQuickDue('tomorrow')}>
+            明天
+          </button>
+          <button type="button" className="quick-due-pill" onClick={() => setQuickDue('sunday')}>
+            本周日
+          </button>
+          {due ? (
+            <button type="button" className="quick-due-pill is-clear" onClick={() => setQuickDue('clear')}>
+              清除
+            </button>
+          ) : null}
+        </div>
+
+        {courses.length > 0 ? (
+          <label className="field">
+            <span>关联课程</span>
+            <select value={courseKey} onChange={(event) => setCourseKey(event.target.value)}>
+              <option value="">不关联课程</option>
+              {courses.map((course) => (
+                <option key={course.key} value={course.key}>
+                  {course.name}
+                  {course.teacher ? `（${course.teacher}）` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+
         <label className="field">
           <span>备注</span>
           <textarea
             value={description}
             onChange={(event) => setDescription(event.target.value)}
-            placeholder="可选的补充说明"
+            onKeyDown={(event) => {
+              if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                event.preventDefault();
+                submitDraft();
+              }
+            }}
+            placeholder="可选的补充说明（Ctrl/Cmd + Enter 保存）"
             rows={3}
           />
         </label>

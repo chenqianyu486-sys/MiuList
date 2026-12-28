@@ -22,6 +22,31 @@ export function localToday(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+export function todayInOffset(offsetMinutes = 480, nowMs = Date.now()): string {
+  const d = new Date(nowMs + (offsetMinutes ?? 480) * 60000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`;
+}
+
+export function minutesInOffset(offsetMinutes = 480, nowMs = Date.now()): number {
+  const d = new Date(nowMs + (offsetMinutes ?? 480) * 60000);
+  return d.getUTCHours() * 60 + d.getUTCMinutes();
+}
+
+/**
+ * 解析界面使用的「今天」：离线跨日时自动推进到当前日期，
+ * 同日内保留服务端/测试传入的 snapshot.today。
+ */
+export function resolveToday(snapshot: Pick<Snapshot, 'today' | 'generatedAt' | 'utcOffsetMinutes'>, nowMs = Date.now()): string {
+  const offset = snapshot.utcOffsetMinutes ?? 480;
+  const liveDay = todayInOffset(offset, nowMs);
+  if (!snapshot.today) return liveDay;
+  if (snapshot.generatedAt > 0 && todayInOffset(offset, snapshot.generatedAt) !== liveDay) {
+    return liveDay;
+  }
+  return snapshot.today;
+}
+
 export function weekdayOf(day: string): number {
   const ms = parseDay(day);
   if (ms === null) return 0;
@@ -141,9 +166,9 @@ export function examTimestamp(exam: Exam): number {
   return Date.UTC(+m[1], +m[2] - 1, +m[3]);
 }
 
-export function examDay(exam: Exam): string {
+export function examDay(exam: Exam, offsetMinutes = 480): string {
   if (exam.startAt) {
-    const d = new Date(exam.startAt + 8 * 3600000);
+    const d = new Date(exam.startAt + (offsetMinutes ?? 480) * 60000);
     const p = (n: number) => String(n).padStart(2, '0');
     return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`;
   }
@@ -151,8 +176,8 @@ export function examDay(exam: Exam): string {
   return m ? `${m[1]}-${m[2]}-${m[3]}` : '';
 }
 
-export function examCountdown(exam: Exam, today: string): string {
-  const day = examDay(exam);
+export function examCountdown(exam: Exam, today: string, offsetMinutes = 480): string {
+  const day = examDay(exam, offsetMinutes);
   const diff = day ? dayDiff(today, day) : null;
   if (diff === null) return '';
   if (diff === 0) return '今天';
@@ -169,15 +194,15 @@ export function examCountdown(exam: Exam, today: string): string {
  * 于是一张「今天有考试」的卡片会挂在那里好几天，而且看起来完全正常。
  * 有绝对时刻就按日期算，算不出来（学校还没公布日期）才回退到那个标记。
  */
-export function examIsToday(exam: Exam, today: string): boolean {
-  const day = examDay(exam);
+export function examIsToday(exam: Exam, today: string, offsetMinutes = 480): boolean {
+  const day = examDay(exam, offsetMinutes);
   if (day) return day === today;
   return exam.isToday === true;
 }
 
-export function formatExamWhen(exam: Exam): string {
+export function formatExamWhen(exam: Exam, offsetMinutes = 480): string {
   if (exam.whenText) return exam.whenText;
-  if (exam.startAt) return formatTime(exam.startAt, 480);
+  if (exam.startAt) return formatTime(exam.startAt, offsetMinutes);
   return exam.dateLabel || '';
 }
 
@@ -219,22 +244,23 @@ export function greeting(): string {
  * 反解的做法见 tint.ts。
  */
 
-export function todayStats(snapshot: Snapshot): {
+export function todayStats(snapshot: Snapshot, nowMs = Date.now()): {
   courses: number;
   tasks: number;
   exams: number;
   done: number;
 } {
-  const today = snapshot.today || localToday();
+  const offset = snapshot.utcOffsetMinutes ?? 480;
+  const today = resolveToday(snapshot, nowMs);
   const tasks = snapshot.tasks || [];
   const openToday = tasks.filter((t) => inTodayList(t, today));
   const done = tasks.filter(
-    (t) => t.isCompleted && t.completedAt && formatDayOf(t.completedAt, snapshot.utcOffsetMinutes) === today,
+    (t) => t.isCompleted && t.completedAt && formatDayOf(t.completedAt, offset) === today,
   ).length;
   return {
     courses: todayCoursesOf(snapshot, today).length,
     tasks: openToday.length,
-    exams: (snapshot.exams || []).filter((e) => examIsToday(e, today)).length,
+    exams: (snapshot.exams || []).filter((e) => examIsToday(e, today, offset)).length,
     done,
   };
 }

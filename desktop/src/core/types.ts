@@ -97,6 +97,7 @@ export type TimetableSlot = {
 
 export type TimetableExam = {
   courseName: string;
+  kind?: string;
   colorHex?: string;
   startPeriod: number;
   endPeriod: number;
@@ -282,16 +283,23 @@ export type TaskDraft = {
   title: string;
   description: string;
   taskTypeName: string;
+  courseKey?: string;
   dueLocal: string;
   starred: boolean;
 };
 
 export type ToastKind = 'info' | 'success' | 'error';
 
+export type ToastAction = {
+  label: string;
+  onClick: () => void;
+};
+
 export type ToastState = {
   id: number;
   message: string;
   kind: ToastKind;
+  action?: ToastAction;
 };
 
 export type DetailState = {

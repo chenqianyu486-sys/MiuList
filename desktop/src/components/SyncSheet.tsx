@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   AlertTriangle,
   Check,
@@ -136,7 +137,7 @@ function ConnectForm({
       return;
     }
     addressRef.current?.focus();
-    pushToast('剪贴板里没有地址，请手动粘贴。', 'error');
+    pushToast('剪贴板里没有可用地址，请手动粘贴或检查手机地址。', 'error');
   };
 
   return (
@@ -148,7 +149,7 @@ function ConnectForm({
             ref={addressRef}
             value={address}
             onChange={(event) => setAddress(event.target.value)}
-            placeholder="http://192.168.1.20:8765"
+            placeholder="http://192.168.1.20:38780"
             inputMode="url"
             autoCapitalize="off"
             autoCorrect="off"
@@ -176,7 +177,23 @@ function ConnectForm({
 }
 
 function ConnectionPanel() {
-  const state = useAppStore();
+  const state = useAppStore(
+    useShallow((s) => ({
+      base: s.base,
+      secret: s.secret,
+      deviceId: s.deviceId,
+      phoneReachable: s.phoneReachable,
+      phoneName: s.phoneName,
+      phoneVersion: s.phoneVersion,
+      syncing: s.syncing,
+      syncError: s.syncError,
+      conflict: s.conflict,
+      meta: s.meta,
+      snapshot: s.snapshot,
+      pending: s.pending,
+      pushToast: s.pushToast,
+    })),
+  );
   const [editing, setEditing] = useState(false);
   const [copied, setCopied] = useState(false);
   const [disconnectArmed, setDisconnectArmed] = useState(false);
@@ -340,7 +357,16 @@ function ConnectionPanel() {
  * 「手机上改了课表，为什么网页端没跟着变」。
  */
 function SchedulePanel() {
-  const state = useAppStore();
+  const state = useAppStore(
+    useShallow((s) => ({
+      snapshot: s.snapshot,
+      remoteSnapshot: s.remoteSnapshot,
+      secret: s.secret,
+      deviceId: s.deviceId,
+      syncing: s.syncing,
+    })),
+  );
+  const [pushArmed, setPushArmed] = useState(false);
   const localCourses = state.snapshot.courses?.length || 0;
   const localExams = state.snapshot.exams?.length || 0;
   const remote = state.remoteSnapshot;
@@ -386,14 +412,33 @@ function SchedulePanel() {
         >
           用手机的课表和考试
         </Button>
-        <Button
-          variant="ghost"
-          icon={Upload}
-          disabled={busy || !localCourses}
-          onClick={() => void syncConfigPush()}
-        >
-          把本页课表推给手机
-        </Button>
+        {pushArmed ? (
+          <>
+            <Button
+              variant="danger"
+              icon={Upload}
+              disabled={busy || !localCourses}
+              onClick={() => {
+                setPushArmed(false);
+                void syncConfigPush();
+              }}
+            >
+              确认覆盖手机课表
+            </Button>
+            <Button variant="ghost" onClick={() => setPushArmed(false)}>
+              取消
+            </Button>
+          </>
+        ) : (
+          <Button
+            variant="ghost"
+            icon={Upload}
+            disabled={busy || !localCourses}
+            onClick={() => setPushArmed(true)}
+          >
+            把本页课表推给手机
+          </Button>
+        )}
       </div>
 
       <p className="field-hint">
@@ -424,8 +469,9 @@ function SchedulePanel() {
  * 下次就能直接用「用手机已存的账号」。
  */
 function ZjuPanel() {
-  const state = useAppStore();
-  const pushToast = state.pushToast;
+  const { pushToast, phoneReachable } = useAppStore(
+    useShallow((s) => ({ pushToast: s.pushToast, phoneReachable: s.phoneReachable })),
+  );
   const [studentId, setStudentId] = useState('');
   const [password, setPassword] = useState('');
   const [terms, setTerms] = useState<ZjuTerm[]>([]);
@@ -434,13 +480,14 @@ function ZjuPanel() {
   const [busy, setBusy] = useState(false);
 
   // 学期表是**公共配置**，不需要账号 —— 拿不到就退回「手机上次同步的那一期」。
+  // 手机从离线恢复在线时重新拉一次。
   useEffect(() => {
     let cancelled = false;
     void zjuTerms()
       .then((list) => {
         if (cancelled || !list.length) return;
         setTerms(list);
-        setTermKey(`${list[0].year}:${list[0].term}`);
+        setTermKey((prev) => prev || `${list[0].year}:${list[0].term}`);
       })
       .catch(() => {
         /* 连不上手机就算了：拉取按钮会给出真正的报错 */
@@ -448,7 +495,7 @@ function ZjuPanel() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [phoneReachable]);
 
   const selected = terms.find((t) => `${t.year}:${t.term}` === termKey);
 
@@ -486,7 +533,13 @@ function ZjuPanel() {
   };
 
   return (
-    <div className="panel-card glass-soft">
+    <form
+      className="panel-card glass-soft"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void run(true);
+      }}
+    >
       <div className="panel-card-head">
         <span className="panel-icon">
           <Landmark size={18} />
@@ -548,6 +601,7 @@ function ZjuPanel() {
           type="button"
           role="switch"
           aria-checked={remember}
+          aria-label="记住账号"
           className={cx('switch', remember && 'is-on')}
           onClick={() => setRemember(!remember)}
         >
@@ -558,9 +612,9 @@ function ZjuPanel() {
       <div className="connection-actions">
         <Button
           variant="primary"
+          type="submit"
           icon={Download}
           loading={busy}
-          onClick={() => void run(true)}
         >
           登录并拉取课表
         </Button>
@@ -577,17 +631,25 @@ function ZjuPanel() {
       <p className="field-hint">
         这一步由手机登录学在浙大，密码不会保存在浏览器里。勾选「记住」后会保存在手机上。
       </p>
-    </div>
+    </form>
   );
 }
 
 function ConflictCard() {
-  const state = useAppStore();
+  const state = useAppStore(
+    useShallow((s) => ({
+      conflict: s.conflict,
+      snapshot: s.snapshot,
+      syncing: s.syncing,
+    })),
+  );
   const conflict = state.conflict;
   if (!conflict) return null;
   const localTime = formatSyncTime(state.snapshot.latestEditAt, state.snapshot);
   const remoteTime = formatSyncTime(conflict.remote.latestEditAt, conflict.remote);
-  const titles = conflict.conflicts.map((item) => item.title).filter(Boolean).slice(0, 4);
+  const localByUid = new Map(state.snapshot.tasks.map((t) => [t.syncUid, t]));
+  const remoteByUid = new Map(conflict.remote.tasks.map((t) => [t.syncUid, t]));
+  const items = conflict.conflicts.slice(0, 4);
   return (
     <div className="conflict-card">
       <div className="conflict-head">
@@ -600,10 +662,21 @@ function ConflictCard() {
         </div>
       </div>
       <div className="conflict-titles">
-        {titles.map((title) => (
-          <span key={title}>「{title}」</span>
-        ))}
-        {conflict.conflicts.length > titles.length ? (
+        {items.map((item) => {
+          const localTask = localByUid.get(item.uid);
+          const remoteTask = remoteByUid.get(item.uid);
+          const reasonText =
+            item.reason === 'deleted'
+              ? '手机已删除，本页有修改'
+              : `${localTask?.isCompleted ? '本页已完成' : '本页未完成'} · ${remoteTask?.isCompleted ? '手机已完成' : '手机未完成'}`;
+          return (
+            <div key={item.uid} className="conflict-item">
+              <span>「{item.title}」</span>
+              <small>{reasonText}</small>
+            </div>
+          );
+        })}
+        {conflict.conflicts.length > items.length ? (
           <span>等 {conflict.conflicts.length} 条</span>
         ) : null}
       </div>
@@ -631,7 +704,13 @@ function ConflictCard() {
 }
 
 function SnapshotPanel() {
-  const state = useAppStore();
+  const state = useAppStore(
+    useShallow((s) => ({
+      snapshotFile: s.snapshotFile,
+      snapshot: s.snapshot,
+      pushToast: s.pushToast,
+    })),
+  );
   const file = state.snapshotFile;
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState(false);
@@ -841,6 +920,7 @@ function AppearancePanel() {
             type="button"
             role="switch"
             aria-checked={pinned}
+            aria-label="侧栏保持展开"
             className={cx('switch', pinned && 'is-on')}
             onClick={() => setPinned(!pinned)}
           >

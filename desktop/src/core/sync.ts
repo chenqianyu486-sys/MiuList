@@ -819,8 +819,7 @@ export async function pasteAddress(): Promise<boolean> {
   }
   const base = normalizeBase(text);
   if (!base) return false;
-  await connectBase(base);
-  return true;
+  return await connectBase(base);
 }
 
 export function disconnectPair(): void {
@@ -944,12 +943,8 @@ function connectEvents(resetBackoff = true): void {
       } catch {
         /* 坏载荷按 merge */
       }
-      const direction = payload?.direction || 'merge';
-      // 手机上明确点了「把手机上的推给网页端」→ 取手机的**整份**（含课表）。
-      // 那是一次明确的整体意图；自动同步与网页端自己的冲突按钮都不带配置。
-      if (direction === 'pull') void syncPull(true);
-      else if (direction === 'push') void syncPush();
-      else void syncMerge();
+      const direction = (payload?.direction || 'merge') as 'pull' | 'push' | 'merge';
+      dispatchSyncRequest(direction);
     });
     es.addEventListener('error', () => {
       // 已经被更新的连接取代了 → 那条新连接自己管自己，别插手。
@@ -1089,6 +1084,50 @@ function syncFailureToast(message: string): void {
   }
 }
 
+let queuedSyncRequest: 'pull' | 'push' | 'merge' | null = null;
+
+function dispatchSyncRequest(direction: 'pull' | 'push' | 'merge'): void {
+  if (get().syncing) {
+    queuedSyncRequest = direction;
+    return;
+  }
+  if (direction === 'pull') void syncPull(true);
+  else if (direction === 'push') void syncPush();
+  else void syncMerge();
+}
+
+function flushQueuedSyncRequest(): void {
+  const next = queuedSyncRequest;
+  queuedSyncRequest = null;
+  if (!next) return;
+  queueMicrotask(() => dispatchSyncRequest(next));
+}
+
+function snapshotPendingVersions(pending: PendingMap): Record<string, number> {
+  const versions: Record<string, number> = {};
+  for (const [uid, entry] of Object.entries(pending)) {
+    versions[uid] = entry.updatedAt;
+  }
+  return versions;
+}
+
+function clearCommittedPending(sentPending: Record<string, number>): {
+  remaining: PendingMap;
+  committed: Record<string, number>;
+} {
+  const current = get().pending;
+  const remaining: PendingMap = {};
+  const committed: Record<string, number> = {};
+  for (const [uid, entry] of Object.entries(current)) {
+    if (sentPending[uid] !== undefined && entry.updatedAt === sentPending[uid]) {
+      committed[uid] = entry.updatedAt;
+    } else {
+      remaining[uid] = entry;
+    }
+  }
+  return { remaining, committed };
+}
+
 export async function autoSync(reason = ''): Promise<void> {
   const s = get();
   if (!s.base || !s.secret || !s.deviceId) return;
@@ -1107,10 +1146,12 @@ export async function autoSync(reason = ''): Promise<void> {
 
     const afterApply = get();
     if (hasPending(afterApply.pending)) {
+      const sentPending = snapshotPendingVersions(afterApply.pending);
       const resp = await api('/api/snapshot/apply', {
         method: 'POST',
         body: { mode: 'merge', snapshot: buildPushPayload('merge') },
       });
+      if (resp?.error) throw new ApiError(String(resp.error), 409);
       if (resp?.keptUids?.length) {
         const remoteByUid = new Map(remote.tasks.map((task) => [task.syncUid, task]));
         showConflict(
@@ -1124,13 +1165,12 @@ export async function autoSync(reason = ''): Promise<void> {
         );
         return;
       }
-      const nextRemoteBase = { ...get().remoteBase };
-      for (const [uid, entry] of Object.entries(get().pending)) {
-        nextRemoteBase[uid] = entry.updatedAt;
-      }
-      set({ pending: {}, remoteBase: nextRemoteBase });
-      persistPending({});
+      const { remaining, committed } = clearCommittedPending(sentPending);
+      const nextRemoteBase = { ...get().remoteBase, ...committed };
+      set({ pending: remaining, remoteBase: nextRemoteBase });
+      persistPending(remaining);
       persistRemoteBase(nextRemoteBase);
+      if (hasPending(remaining)) scheduleAutoSync();
     }
 
     const remoteBase = { ...get().remoteBase };
@@ -1150,6 +1190,7 @@ export async function autoSync(reason = ''): Promise<void> {
     syncFailureToast(error?.message || '同步失败');
   } finally {
     set({ syncing: false });
+    flushQueuedSyncRequest();
   }
 }
 
@@ -1183,7 +1224,7 @@ export async function manualSync(): Promise<void> {
  */
 export async function syncPull(includeConfig = false): Promise<void> {
   const s = get();
-  if (!s.base || !s.secret || !s.deviceId) return;
+  if (!s.base || !s.secret || !s.deviceId || s.syncing) return;
   set({ syncing: true, syncError: null });
   try {
     const remote = normalizeSnapshot(await api('/api/snapshot'));
@@ -1193,11 +1234,14 @@ export async function syncPull(includeConfig = false): Promise<void> {
     for (const task of tasks) remoteBase[task.syncUid] = task.updatedAt || 0;
     const meta = { lastSyncAt: Date.now(), lastDirection: 'pull' };
     const snapshot: Snapshot = {
-      ...s.snapshot,
+      ...get().snapshot,
       tasks,
       revision: remote.revision,
       generatedAt: remote.generatedAt,
       latestEditAt: remote.latestEditAt,
+      today: remote.today || get().snapshot.today,
+      weekday: remote.weekday || get().snapshot.weekday,
+      utcOffsetMinutes: remote.utcOffsetMinutes ?? get().snapshot.utcOffsetMinutes,
       // 明确要整份时才把配置也换成手机那份。
       ...(includeConfig
         ? {
@@ -1206,6 +1250,7 @@ export async function syncPull(includeConfig = false): Promise<void> {
             taskTypes: remote.taskTypes || [],
             timetable: remote.timetable ?? null,
             todayCourses: remote.todayCourses || [],
+            calendar: remote.calendar ?? get().snapshot.calendar ?? null,
             hasCourses: (remote.courses?.length || 0) > 0,
             hasExams: (remote.exams?.length || 0) > 0,
             hasTaskTypes: (remote.taskTypes?.length || 0) > 0,
@@ -1224,6 +1269,7 @@ export async function syncPull(includeConfig = false): Promise<void> {
     syncFailureToast(error?.message || '拉取失败');
   } finally {
     set({ syncing: false });
+    flushQueuedSyncRequest();
   }
 }
 
@@ -1235,17 +1281,14 @@ export async function syncPull(includeConfig = false): Promise<void> {
  */
 export async function syncPush(): Promise<void> {
   const s = get();
-  if (!s.base || !s.secret || !s.deviceId) return;
+  if (!s.base || !s.secret || !s.deviceId || s.syncing) return;
   set({ syncing: true, syncError: null });
   try {
+    const sentPending = snapshotPendingVersions(get().pending);
     const resp = await api('/api/snapshot/apply', {
       method: 'POST',
       body: { mode: 'replace', snapshot: buildPushPayload('replace') },
     });
-    // 手机侧「护栏」拒收走的是 **HTTP 200 + 密文 `{"error":…}`**
-    // （见 `WebSyncApi.encryptedError`），而 api() 只在非 2xx 时抛错 ——
-    // 不在这里单独判一次，手机明明没接受，界面还弹「已把本页待办推到手机上」，
-    // 用户以为数据已经过去了，回头才发现手机上一条都没变。
     if (resp?.error) throw new ApiError(String(resp.error), 409);
     const remoteBase = { ...get().remoteBase };
     if (resp?.appliedUids) {
@@ -1254,42 +1297,38 @@ export async function syncPush(): Promise<void> {
         if (task) remoteBase[uid] = task.updatedAt || 0;
       }
     }
-    const pending: PendingMap = {};
+    const { remaining } = clearCommittedPending(sentPending);
     const meta = { lastSyncAt: Date.now(), lastDirection: 'push' };
-    set({ pending, remoteBase, meta, conflict: null });
-    persistPending(pending);
+    set({ pending: remaining, remoteBase, meta, conflict: null });
+    persistPending(remaining);
     persistRemoteBase(remoteBase);
     persistMeta(meta);
     scheduleSnapshotFileSave();
     toast('已把本页待办推到手机上', 'success');
+    if (hasPending(remaining)) scheduleAutoSync();
   } catch (error: any) {
     if (error?.unauthorized) return handleUnauthorized();
     syncFailureToast(error?.message || '推送失败');
   } finally {
     set({ syncing: false });
+    flushQueuedSyncRequest();
   }
 }
 
 /** 「合并」——两边的待办并成一份。配置仍然各管各的。 */
 export async function syncMerge(): Promise<void> {
   const s = get();
-  if (!s.base || !s.secret || !s.deviceId) return;
+  if (!s.base || !s.secret || !s.deviceId || s.syncing) return;
   set({ syncing: true, syncError: null });
   try {
     const remote = normalizeSnapshot(await api('/api/snapshot'));
     set({ remoteSnapshot: remote });
     applyRemote(remote);
-    // **发的必须是 merge**：按钮叫「合并」，语义是两边并成一份 ——
-    // 手机侧按 syncUid 更新/新增本页这两边的待办，**不删**它多出来的那些。
-    // 早先这里发的是 `replace`：名字叫合并、做的是整份替换，
-    // 手机上独有的待办会被删掉，而界面还会说「已合并」。
-    // 载荷仍取全量待办（`buildPushPayload('replace')` 只是「全部、不带配置」），
-    // 不带 hasXxx 标记 —— 课表 / 考试 / 分类一块都不动。
+    const sentPending = snapshotPendingVersions(get().pending);
     const resp = await api('/api/snapshot/apply', {
       method: 'POST',
       body: { mode: 'merge', snapshot: buildPushPayload('replace') },
     });
-    // 与 syncPush 同一条理由：200 + 密文 error 也是失败，不能当成功报。
     if (resp?.error) throw new ApiError(String(resp.error), 409);
     const remoteBase = { ...get().remoteBase };
     if (resp?.appliedUids) {
@@ -1298,19 +1337,21 @@ export async function syncMerge(): Promise<void> {
         if (task) remoteBase[uid] = task.updatedAt || 0;
       }
     }
-    const pending: PendingMap = {};
+    const { remaining } = clearCommittedPending(sentPending);
     const meta = { lastSyncAt: Date.now(), lastDirection: 'merge' };
-    set({ pending, remoteBase, meta, conflict: null });
-    persistPending(pending);
+    set({ pending: remaining, remoteBase, meta, conflict: null });
+    persistPending(remaining);
     persistRemoteBase(remoteBase);
     persistMeta(meta);
     scheduleSnapshotFileSave();
     toast('已合并', 'success');
+    if (hasPending(remaining)) scheduleAutoSync();
   } catch (error: any) {
     if (error?.unauthorized) return handleUnauthorized();
     syncFailureToast(error?.message || '合并失败');
   } finally {
     set({ syncing: false });
+    flushQueuedSyncRequest();
   }
 }
 
@@ -1327,20 +1368,18 @@ export async function syncMerge(): Promise<void> {
  */
 export async function syncConfigPull(quiet = false): Promise<void> {
   const s = get();
-  if (!s.base || !s.secret || !s.deviceId) return;
+  if (!s.base || !s.secret || !s.deviceId || s.syncing) return;
   set({ syncing: true, syncError: null });
   try {
     const remote = normalizeSnapshot(await api('/api/snapshot'));
     const snapshot: Snapshot = {
-      ...s.snapshot,
+      ...get().snapshot,
       courses: remote.courses || [],
       exams: remote.exams || [],
       taskTypes: remote.taskTypes || [],
       timetable: remote.timetable ?? null,
       todayCourses: remote.todayCourses || [],
-      // 手机那边也会把**原始校历**发过来（见 P1-2）：有了它，
-      // 网页端导出的 JSON 才是完整的「整机快照」，而不只是待办。
-      calendar: remote.calendar ?? s.snapshot.calendar ?? null,
+      calendar: remote.calendar ?? get().snapshot.calendar ?? null,
       hasCourses: (remote.courses?.length || 0) > 0,
       hasExams: (remote.exams?.length || 0) > 0,
       hasTaskTypes: (remote.taskTypes?.length || 0) > 0,
@@ -1360,6 +1399,7 @@ export async function syncConfigPull(quiet = false): Promise<void> {
     syncFailureToast(error?.message || '搬课表失败');
   } finally {
     set({ syncing: false });
+    flushQueuedSyncRequest();
   }
 }
 
@@ -1371,23 +1411,25 @@ export async function syncConfigPull(quiet = false): Promise<void> {
  */
 export async function syncConfigPush(): Promise<void> {
   const s = get();
-  if (!s.base || !s.secret || !s.deviceId) return;
+  if (!s.base || !s.secret || !s.deviceId || s.syncing) return;
   if (!(s.snapshot.courses?.length || 0)) {
     toast('本页还没有课程。先导入一份备份文件，或用手机的课表。', 'error');
     return;
   }
   set({ syncing: true, syncError: null });
   try {
-    await api('/api/snapshot/apply', {
+    const resp = await api('/api/snapshot/apply', {
       method: 'POST',
       body: { mode: 'merge', snapshot: buildConfigPushPayload() },
     });
+    if (resp?.error) throw new ApiError(String(resp.error), 409);
     toast('已把本页的课表和考试推给手机', 'success');
   } catch (error: any) {
     if (error?.unauthorized) return handleUnauthorized();
     syncFailureToast(error?.message || '推课表失败');
   } finally {
     set({ syncing: false });
+    flushQueuedSyncRequest();
   }
 }
 
@@ -1503,7 +1545,7 @@ function applyLocalTaskChange(
   if (index < 0) return null;
   const next = { ...s.snapshot.tasks[index] };
   mutate(next);
-  next.updatedAt = Math.max(next.updatedAt || 0, Date.now());
+  next.updatedAt = Math.max((next.updatedAt || 0) + 1, Date.now());
   const tasks = s.snapshot.tasks.slice();
   tasks[index] = next;
   const snapshot = { ...s.snapshot, tasks };
@@ -1514,10 +1556,19 @@ function applyLocalTaskChange(
 }
 
 export function toggleTask(task: Task): void {
-  applyLocalTaskChange(task.syncUid, (next) => {
+  const updated = applyLocalTaskChange(task.syncUid, (next) => {
     next.isCompleted = !task.isCompleted;
     next.completedAt = next.isCompleted ? Date.now() : null;
   });
+  if (updated && updated.isCompleted) {
+    get().pushToast(`已完成「${updated.title || '待办'}」`, 'success', {
+      label: '撤销',
+      onClick: () => {
+        const latest = get().snapshot.tasks.find((item) => item.syncUid === updated.syncUid);
+        if (latest && latest.isCompleted) toggleTask(latest);
+      },
+    });
+  }
 }
 
 export function toggleStar(task: Task): void {
@@ -1535,6 +1586,9 @@ export function addTask(draft: TaskDraft): Task | null {
   const due = dueFromInput(draft.dueLocal, s.snapshot.utcOffsetMinutes ?? 480);
   const now = Date.now();
   const uid = `web-${Math.random().toString(36).slice(2, 10)}${now.toString(36)}`;
+  const selectedCourse = draft.courseKey
+    ? s.snapshot.courses.find((course) => course.key === draft.courseKey)
+    : undefined;
   const task: Task = {
     syncUid: uid,
     title,
@@ -1551,10 +1605,10 @@ export function addTask(draft: TaskDraft): Task | null {
     isAutoGenerated: false,
     week: s.snapshot.timetable?.currentWeek || 0,
     dayOfWeek: s.snapshot.weekday || 0,
-    courseKey: '',
-    courseName: '',
-    courseCategory: '',
-    courseColorHex: '',
+    courseKey: selectedCourse?.key || '',
+    courseName: selectedCourse?.name || '',
+    courseCategory: selectedCourse?.category || '',
+    courseColorHex: selectedCourse?.colorHex || '',
     createdAt: now,
     updatedAt: now,
   };
@@ -1573,6 +1627,10 @@ export function updateTask(uid: string, draft: TaskDraft): Task | null {
   const types = taskTypeOptions(s.snapshot.taskTypes);
   const type = types.find((item) => item.name === draft.taskTypeName);
   const due = dueFromInput(draft.dueLocal, s.snapshot.utcOffsetMinutes ?? 480);
+  const selectedCourse =
+    draft.courseKey !== undefined
+      ? s.snapshot.courses.find((course) => course.key === draft.courseKey)
+      : undefined;
   return applyLocalTaskChange(uid, (task) => {
     task.title = title;
     task.description = draft.description.trim();
@@ -1581,6 +1639,12 @@ export function updateTask(uid: string, draft: TaskDraft): Task | null {
     task.priority = draft.starred ? 'STAR' : '';
     task.dueDateTimestamp = draft.dueLocal ? due.dueDateTimestamp : NO_DUE;
     task.dueDateString = draft.dueLocal ? due.dueDateString : '';
+    if (draft.courseKey !== undefined) {
+      task.courseKey = selectedCourse?.key || '';
+      task.courseName = selectedCourse?.name || '';
+      task.courseCategory = selectedCourse?.category || '';
+      task.courseColorHex = selectedCourse?.colorHex || '';
+    }
   });
 }
 
@@ -1657,9 +1721,9 @@ export async function boot(): Promise<void> {
   const s = get();
   if (s.base && s.secret && s.deviceId) {
     const health = await probePhone();
+    ensurePolling();
     if (health) {
       connectEvents();
-      ensurePolling();
       await autoSync('boot');
     } else {
       // **连不上就自己去找**：手机换了 IP 也不要紧，扫一遍网段就找回来。

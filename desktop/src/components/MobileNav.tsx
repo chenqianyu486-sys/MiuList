@@ -1,4 +1,5 @@
 import { CalendarDays, LayoutGrid, ListChecks } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../core/store';
 import { deriveSyncStatus } from './SyncPill';
 import { cx } from './ui';
@@ -10,10 +11,24 @@ const NAV = [
 ] as const;
 
 export function MobileNav() {
-  const view = useAppStore((s) => s.view);
-  const setView = useAppStore((s) => s.setView);
-  const status = deriveSyncStatus(useAppStore());
-  const openSync = useAppStore((s) => s.openSync);
+  const { view, setView, openSync, syncState } = useAppStore(
+    useShallow((s) => ({
+      view: s.view,
+      setView: s.setView,
+      openSync: s.openSync,
+      syncState: {
+        conflict: s.conflict,
+        syncError: s.syncError,
+        phoneReachable: s.phoneReachable,
+        secret: s.secret,
+        deviceId: s.deviceId,
+        syncing: s.syncing,
+        base: s.base,
+        pending: s.pending,
+      },
+    })),
+  );
+  const status = deriveSyncStatus(syncState);
 
   return (
     <nav className="mobile-nav" aria-label="主导航">

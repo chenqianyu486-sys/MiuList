@@ -7,10 +7,12 @@ import {
   Plus,
   Sparkles,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { CourseCard } from '../components/CourseCard';
 import { ExamCard } from '../components/ExamCard';
 import { TaskCard } from '../components/TaskCard';
 import { Button, EmptyState, SectionHead, cx } from '../components/ui';
+import { useClockTick } from '../core/clock';
 import {
   allOpenTasks,
   examDay,
@@ -19,33 +21,53 @@ import {
   formatMonthDay,
   greeting,
   isOverdue,
-  localToday,
+  resolveToday,
   todayStats,
   weekdayLabel,
   weekdayOf,
 } from '../core/format';
 import { useAppStore } from '../core/store';
+import { syncConfigPull } from '../core/sync';
 import { COURSE_TINT_ALPHA, accentBarColor, courseFace } from '../core/tint';
 import { todayCoursesOf } from '../core/todayCourses';
 import type { Course, Exam } from '../core/types';
 
 export function Overview() {
-  const state = useAppStore();
+  const nowMs = useClockTick();
+  const state = useAppStore(
+    useShallow((s) => ({
+      snapshot: s.snapshot,
+      phoneReachable: s.phoneReachable,
+      secret: s.secret,
+      deviceId: s.deviceId,
+      syncing: s.syncing,
+      setView: s.setView,
+      setWeekTab: s.setWeekTab,
+      openTaskEditor: s.openTaskEditor,
+      openDetail: s.openDetail,
+      openSync: s.openSync,
+    })),
+  );
+  const hasCoursesOrTimetable =
+    (state.snapshot.courses?.length || 0) > 0 || Boolean(state.snapshot.timetable);
+  const canPullConfig = Boolean(state.secret && state.deviceId && state.phoneReachable);
   const snapshot = state.snapshot;
-  const today = snapshot.today || localToday();
-  const weekday = snapshot.weekday || weekdayOf(today);
-  const stats = todayStats(snapshot);
+  const offset = snapshot.utcOffsetMinutes ?? 480;
+  const today = resolveToday(snapshot, nowMs);
+  const weekday = (snapshot.today === today && snapshot.weekday) ? snapshot.weekday : weekdayOf(today);
+  const stats = todayStats(snapshot, nowMs);
   const types = snapshot.taskTypes || [];
   const allTasks = allOpenTasks(snapshot.tasks || [], today);
   const overdueCount = allTasks.filter((task) => isOverdue(task, today)).length;
   const todayCourses = todayCoursesOf(snapshot, today);
-  const todayExams = (snapshot.exams || []).filter((exam) => examIsToday(exam, today));
+  const todayExams = (snapshot.exams || []).filter((exam) => examIsToday(exam, today, offset));
   const upcomingExams = (snapshot.exams || [])
-    .filter((exam) => !exam.isToday && examDay(exam) >= today)
-    .sort((a, b) => (examDay(a) < examDay(b) ? -1 : 1))
+    .filter((exam) => !examIsToday(exam, today, offset) && examDay(exam, offset) >= today)
+    .sort((a, b) => (examDay(a, offset) < examDay(b, offset) ? -1 : 1))
     .slice(0, 3);
   const week = snapshot.timetable?.currentWeek;
   const setView = state.setView;
+  const setWeekTab = state.setWeekTab;
   const openTaskEditor = state.openTaskEditor;
   const openDetail = state.openDetail;
   const openSync = state.openSync;
@@ -182,6 +204,31 @@ export function Overview() {
                 );
               })}
             </div>
+          ) : !hasCoursesOrTimetable ? (
+            <EmptyState
+              icon={GraduationCap}
+              title="这台电脑还没有课表"
+              text={
+                canPullConfig
+                  ? '课表不会自动同步，点一下即可把手机上的课表与考试搬过来。'
+                  : '课表不会自动同步。连接手机后可一键搬入，或导入本机备份文件。'
+              }
+              action={
+                canPullConfig ? (
+                  <Button
+                    variant="primary"
+                    loading={state.syncing}
+                    onClick={() => void syncConfigPull()}
+                  >
+                    从手机搬入课表
+                  </Button>
+                ) : (
+                  <Button variant="soft" onClick={() => openSync('connection')}>
+                    去连接手机
+                  </Button>
+                )
+              }
+            />
           ) : (
             <EmptyState
               icon={Coffee}
@@ -235,30 +282,25 @@ export function Overview() {
         <SectionHead
           icon={CalendarDays}
           title="考试"
-          count={todayExams.length || upcomingExams.length}
+          count={todayExams.length + upcomingExams.length}
           action={
-            upcomingExams.length ? (
-              <button type="button" className="link-btn" onClick={() => setView('week')}>
+            todayExams.length + upcomingExams.length ? (
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => {
+                  setWeekTab('exams');
+                  setView('week');
+                }}
+              >
                 全部考试 <ArrowRight size={14} />
               </button>
             ) : null
           }
         />
-        {todayExams.length ? (
+        {todayExams.length || upcomingExams.length ? (
           <div className="exam-grid">
-            {todayExams.map((exam: Exam, index) => (
-              <ExamCard
-                key={exam.id || `${exam.courseName}-${index}`}
-                exam={exam}
-                today={today}
-                compact
-                onClick={(item) => openDetail({ kind: 'exam', exam: item })}
-              />
-            ))}
-          </div>
-        ) : upcomingExams.length ? (
-          <div className="exam-grid">
-            {upcomingExams.map((exam: Exam, index) => (
+            {[...todayExams, ...upcomingExams].map((exam: Exam, index) => (
               <ExamCard
                 key={exam.id || `${exam.courseName}-${index}`}
                 exam={exam}
@@ -280,7 +322,14 @@ export function Overview() {
             title="课程"
             count={state.snapshot.courses.length}
             action={
-              <button type="button" className="link-btn" onClick={() => setView('week')}>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => {
+                  setWeekTab('courses');
+                  setView('week');
+                }}
+              >
                 课程列表 <ArrowRight size={14} />
               </button>
             }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, RefreshCw, Smartphone } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../core/store';
-import { persistPasscode } from '../core/storage';
 import { requestPairCode } from '../core/sync';
 import { Button, Spinner, cx } from './ui';
 
@@ -22,10 +22,20 @@ export function PairingCard({
   compact?: boolean;
   onChangeAddress?: () => void;
 }) {
-  const state = useAppStore();
+  const state = useAppStore(
+    useShallow((s) => ({
+      pair: s.pair,
+      base: s.base,
+      secret: s.secret,
+      passcode: s.passcode,
+      pushToast: s.pushToast,
+      setPasscode: s.setPasscode,
+    })),
+  );
   const pair = state.pair;
   const [copied, setCopied] = useState(false);
   const [passcode, setPasscode] = useState(state.passcode || '');
+  const setStorePasscode = state.setPasscode;
   const autoRequested = useRef(false);
   const request = requestPairCode;
   const pushToast = state.pushToast;
@@ -123,9 +133,8 @@ export function PairingCard({
                 onChange={(event) => {
                   const digits = event.target.value.replace(/\D/g, '').slice(0, 4);
                   setPasscode(digits);
-                  // **立刻落盘**：批准的那一刻网页端就用它派生密钥，
-                  // 那时用户已经回到别的界面了，没机会再填一次。
-                  persistPasscode(digits);
+                  // **立刻落盘并同步 store**：批准的那一刻网页端就用它派生密钥。
+                  setStorePasscode(digits);
                 }}
                 inputMode="numeric"
                 maxLength={4}
