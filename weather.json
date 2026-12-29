@@ -1,5 +1,5 @@
 {
-  "lastUpdated": 1798515523162,
+  "lastUpdated": 1798519385279,
   "cityName": "杭州",
   "date": "2026-12-29",
   "textDay": "多云",
@@ -9,10 +9,10 @@
   "aqi": 203,
   "aqiQuality": "重度污染",
   "aqiPrimary": "PM2.5",
-  "usAqi": 227,
+  "usAqi": 228,
   "usAqiQuality": "重度污染",
   "usAqiPrimary": "PM2.5",
-  "aqiTime": "2026-12-29T11:00",
+  "aqiTime": "2026-12-29T12:00",
   "aqiStandard": "CN",
   "aqiError": null,
   "usAqiError": null
